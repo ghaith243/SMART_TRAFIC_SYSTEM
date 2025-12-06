@@ -6,7 +6,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .config.settings import DATABASE_URL
 from .models import Base
-
+from .config.settings import DATABASE_URL
+print(">>> EFFECTIVE DATABASE_URL =", DATABASE_URL)   # DEBUG
 
 # Engine global
 engine = create_engine(DATABASE_URL, future=True)

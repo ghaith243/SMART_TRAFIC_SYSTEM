@@ -1,0 +1,47 @@
+version: "3.9"
+
+services:
+  timescaledb:
+    image: timescale/timescaledb:2.11.2-pg14
+
+    container_name: timescaledb
+    restart: always
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_PASSWORD: ghaith
+      POSTGRES_USER: postgres
+      POSTGRES_DB: traffic_db
+
+  redis:
+    image: redis
+    container_name: redis
+    restart: always
+    ports:
+      - "6379:6379"
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    restart: always
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  backend:
+    build: ./backend
+    container_name: smart_backend
+    restart: always
+    depends_on:
+      - timescaledb
+      - redis
+      - rabbitmq
+    environment:
+      DATABASE_URL: postgresql://postgres:ghaith@timescaledb:5432/traffic_db
+      REDIS_URL: redis://redis:6379/0
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+    ports:
+      - "8000:8000"

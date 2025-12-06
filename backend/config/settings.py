@@ -2,15 +2,22 @@
 
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 
 # Dossier backend/
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Charger le fichier .env à la racine du projet
+ENV_PATH = BASE_DIR.parent / ".env"
+load_dotenv(dotenv_path=ENV_PATH)
+
 # ---------- DATABASE ----------
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://postgres:haya@localhost/traffic_db",
+    "postgresql://postgres:ghaith@localhost:5432/traffic_db",
 )
+
+print(">>> EFFECTIVE DATABASE_URL =", DATABASE_URL)
 
 # ---------- CORS ----------
 CORS_ORIGINS = [

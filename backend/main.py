@@ -51,3 +51,4 @@ app.include_router(video_router.router)        # /stream/{camera_code}
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("backend.main:app", host="127.0.0.1", port=8000, reload=True)
+    app.mount("/static", StaticFiles(directory="static"), name="static")
