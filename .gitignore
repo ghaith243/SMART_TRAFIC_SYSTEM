@@ -1,0 +1,28 @@
+# --- Python / venv ---
+venv/
+.env
+*.pyc
+__pycache__/
+*.pyo
+*.pyd
+*.pdb
+*.so
+*.dll
+
+# --- Tools & IDE ---
+.vscode/
+.idea/
+*.log
+
+# --- Tests / caches ---
+.mypy_cache/
+.pytest_cache/
+
+# --- Data / models / videos lourdes (si besoin) ---
+data/
+models/
+*.pt
+*.onnx
+
+# Tu peux laisser tes petites vidéos de démo dans static/videos/
+# mais évite des fichiers > 50-80MB

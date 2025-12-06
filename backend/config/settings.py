@@ -1,0 +1,41 @@
+# backend/config/settings.py
+
+import os
+from pathlib import Path
+
+# Dossier backend/
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# ---------- DATABASE ----------
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://postgres:haya@localhost/traffic_db",
+)
+
+# ---------- CORS ----------
+CORS_ORIGINS = [
+    "http://127.0.0.1:8050",
+    "http://localhost:8050",
+]
+
+# ---------- RABBITMQ ----------
+RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "localhost")
+RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
+RABBITMQ_USER = os.getenv("RABBITMQ_USER", "guest")
+RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "guest")
+
+CAMERA_EXCHANGE = os.getenv("CAMERA_EXCHANGE", "traffic.camera")
+CAMERA_COMMAND_QUEUE = os.getenv("CAMERA_COMMAND_QUEUE", "traffic.camera.commands")
+CAMERA_ROUTING_KEY_PREFIX = os.getenv(
+    "CAMERA_ROUTING_KEY_PREFIX", "traffic.camera.command."
+)
+
+# ---------- REDIS ----------
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
+# ---------- STATIC & VIDEOS ----------
+STATIC_DIR = BASE_DIR / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+
+VIDEO_BASE_PATH = STATIC_DIR / "videos"
+VIDEO_BASE_PATH.mkdir(parents=True, exist_ok=True)

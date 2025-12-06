@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  viewBox="0,0,255.99878,255.99878" width="24px" height="24px" fill-rule="nonzero">
+  <g fill-opacity="0" fill="#dddddd" fill-rule="nonzero" stroke="none" stroke-width="1"
+    stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="10" stroke-dasharray=""
+    stroke-dashoffset="0" font-family="none" font-weight="none" font-size="none" text-anchor="none"
+    style="mix-blend-mode: normal">
+    <path d="M0,255.99878v-255.99878h255.99878v255.99878z" id="bgRectangle"></path>
+  </g>
+  <g fill="#ffffff" fill-rule="nonzero" stroke="none" stroke-width="1" stroke-linecap="butt"
+    stroke-linejoin="miter" stroke-miterlimit="10" stroke-dasharray="" stroke-dashoffset="0"
+    font-family="none" font-weight="none" font-size="none" text-anchor="none"
+    style="mix-blend-mode: normal">
+    <g transform="scale(10.66667,10.66667)">
+      <path
+        d="M12,2c-5.5,0 -10,4.5 -10,10c0,5.5 4.5,10 10,10c5.5,0 10,-4.5 10,-10c0,-5.5 -4.5,-10 -10,-10zM16,13h-3v3c0,0.6 -0.4,1 -1,1c-0.6,0 -1,-0.4 -1,-1v-3h-3c-0.6,0 -1,-0.4 -1,-1c0,-0.6 0.4,-1 1,-1h3v-3c0,-0.6 0.4,-1 1,-1c0.6,0 1,0.4 1,1v3h3c0.6,0 1,0.4 1,1c0,0.6 -0.4,1 -1,1z">
+      </path>
+    </g>
+  </g>
+</svg>
