@@ -18,20 +18,16 @@ Base = declarative_base()
 # Table 'users'
 # -------------------------------------------------
 class User(Base):
-    __tablename__ = 'users'
-    
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    username = Column(String, unique=True, nullable=False)
-    email = Column(String, unique=True, nullable=False)
-    password_hash = Column(String, nullable=False)
-    first_name = Column(String)
-    last_name = Column(String)
-    phone_number = Column(String)
-    role = Column(String, default='user')
-    is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    __tablename__ = "users"
 
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, unique=True, index=True)
+    hashed_password = Column(String)
+    role = Column(String, default="user")  # "admin" or "user"
+    is_active = Column(Boolean, default=True)
+    
+    
+    
 
 # -------------------------------------------------
 # Table 'routes' 
@@ -51,6 +47,7 @@ class Route(Base):
 # -------------------------------------------------
 # Table 'cameras' 
 # -------------------------------------------------
+
 class Camera(Base):
     __tablename__ = 'cameras'
     
@@ -64,8 +61,11 @@ class Camera(Base):
     location_lon = Column(Float)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+   
     
     route = relationship("Route", backref="cameras")
+
 
 
 # -------------------------------------------------

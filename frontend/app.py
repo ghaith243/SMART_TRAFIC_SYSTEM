@@ -7,7 +7,7 @@ from dash import html, dcc, ctx
 from dash.dependencies import Input, Output, State, ALL
 
 # ---------- CONFIG ----------
-API_BASE_URL = "http://127.0.0.1:8000"  # ⬅️ adapte si besoin (ex: http://localhost:8000)
+API_BASE_URL = "http://127.0.0.1:8000"  # ⬅️ adapte si besoin
 PAGE_SIZE = 5  # nb de routes par page
 
 app = dash.Dash(
@@ -131,6 +131,35 @@ def build_sidebar():
     )
 
 
+# ---------- CAMERAS PAGE (stream + métriques YOLO en live) ----------
+def build_cameras_page():
+    return html.Div(
+        className="container",
+        children=[
+            html.Div(
+                className="card",
+                children=[
+                    html.Div(
+                        className="header",
+                        children=[html.H1("Cameras", className="title")],
+                    ),
+                    # rafraîchit les infos cameras toutes les 2 secondes
+                    dcc.Interval(
+                        id="cameras-interval",
+                        interval=2 * 1000,
+                        n_intervals=0,
+                    ),
+                    html.Div(
+                        id="cameras-list",
+                        className="camera-list",
+                        children=[html.P("Loading cameras...")],
+                    ),
+                ],
+            )
+        ],
+    )
+
+
 # ---------- ROUTES PAGE (table + modals + pagination) ----------
 def build_routes_page():
     return html.Div(
@@ -164,7 +193,7 @@ def build_routes_page():
                                             ),
                                         ],
                                     ),
-                                    # Add Route button (avec ton SVG en image)
+                                    # Add Route button
                                     html.Button(
                                         id="open-add-route-modal-btn",
                                         className="add-btn",
@@ -176,7 +205,7 @@ def build_routes_page():
                                                 },
                                                 children=html.Img(
                                                     src=app.get_asset_url(
-                                                        "icons/add-user.svg"  # ton SVG plus
+                                                        "icons/add-user.svg"
                                                     ),
                                                     style={
                                                         "width": "24px",
@@ -261,7 +290,8 @@ def build_routes_page():
                                                 placeholder=" ",
                                             ),
                                             html.Label(
-                                                "Route ID (ex: R1)", htmlFor="add-route-id"
+                                                "Route ID (ex: R1)",
+                                                htmlFor="add-route-id",
                                             ),
                                         ],
                                     ),
@@ -274,7 +304,8 @@ def build_routes_page():
                                                 type="text",
                                                 placeholder=" ",
                                             ),
-                                            html.Label("Name", htmlFor="add-route-name"),
+                                            html.Label(
+                                                "Name", htmlFor="add-route-name"),
                                         ],
                                     ),
                                     # Length
@@ -287,7 +318,8 @@ def build_routes_page():
                                                 placeholder=" ",
                                             ),
                                             html.Label(
-                                                "Length (km)", htmlFor="add-route-length"
+                                                "Length (km)",
+                                                htmlFor="add-route-length",
                                             ),
                                         ],
                                     ),
@@ -300,7 +332,8 @@ def build_routes_page():
                                                 type="number",
                                                 placeholder=" ",
                                             ),
-                                            html.Label("Lanes", htmlFor="add-route-lanes"),
+                                            html.Label(
+                                                "Lanes", htmlFor="add-route-lanes"),
                                         ],
                                     ),
                                     # Priority
@@ -313,7 +346,8 @@ def build_routes_page():
                                                 placeholder=" ",
                                             ),
                                             html.Label(
-                                                "Priority", htmlFor="add-route-priority"
+                                                "Priority",
+                                                htmlFor="add-route-priority",
                                             ),
                                         ],
                                     ),
@@ -327,7 +361,8 @@ def build_routes_page():
                                                 placeholder=" ",
                                             ),
                                             html.Label(
-                                                "Description", htmlFor="add-route-description"
+                                                "Description",
+                                                htmlFor="add-route-description",
                                             ),
                                         ],
                                     ),
@@ -387,7 +422,9 @@ def build_routes_page():
                                                 placeholder=" ",
                                                 readOnly=True,
                                             ),
-                                            html.Label("Route ID", htmlFor="edit-route-id"),
+                                            html.Label(
+                                                "Route ID", htmlFor="edit-route-id"
+                                            ),
                                         ],
                                     ),
                                     # Name
@@ -399,7 +436,8 @@ def build_routes_page():
                                                 type="text",
                                                 placeholder=" ",
                                             ),
-                                            html.Label("Name", htmlFor="edit-route-name"),
+                                            html.Label(
+                                                "Name", htmlFor="edit-route-name"),
                                         ],
                                     ),
                                     # Length
@@ -412,7 +450,8 @@ def build_routes_page():
                                                 placeholder=" ",
                                             ),
                                             html.Label(
-                                                "Length (km)", htmlFor="edit-route-length"
+                                                "Length (km)",
+                                                htmlFor="edit-route-length",
                                             ),
                                         ],
                                     ),
@@ -425,7 +464,8 @@ def build_routes_page():
                                                 type="number",
                                                 placeholder=" ",
                                             ),
-                                            html.Label("Lanes", htmlFor="edit-route-lanes"),
+                                            html.Label(
+                                                "Lanes", htmlFor="edit-route-lanes"),
                                         ],
                                     ),
                                     # Priority
@@ -438,7 +478,8 @@ def build_routes_page():
                                                 placeholder=" ",
                                             ),
                                             html.Label(
-                                                "Priority", htmlFor="edit-route-priority"
+                                                "Priority",
+                                                htmlFor="edit-route-priority",
                                             ),
                                         ],
                                     ),
@@ -488,11 +529,8 @@ def build_routes_page():
 app.layout = html.Div(
     className="app-root",
     children=[
-        # Store pour la page courante (pagination)
         dcc.Store(id="current-page", data=1),
-        # Div cachée juste pour déclencher un refresh après add/edit/delete
         html.Div(id="routes-action-done", style={"display": "none"}),
-
         build_top_navbar(),
         html.Div(
             id="app-shell",
@@ -504,6 +542,8 @@ app.layout = html.Div(
                     className="app-content",
                     children=[
                         build_routes_page(),
+                        html.Hr(),
+                        build_cameras_page(),  # 🔥 section cameras
                     ],
                 ),
             ],
@@ -533,7 +573,6 @@ def toggle_sidebar(n_clicks):
 
 # ---------- HELPERS ----------
 def compute_pages_to_show(total, current):
-    """Copie de ta logique Angular pagesToShow."""
     if total <= 5:
         return list(range(1, total + 1))
 
@@ -578,6 +617,72 @@ def safe_int(v):
         return None
 
 
+# ---------- CALLBACK CAMERAS : rafraîchir les cartes ----------
+@app.callback(
+    Output("cameras-list", "children"),
+    Input("cameras-interval", "n_intervals"),
+)
+def update_cameras_list(n_intervals):
+    try:
+        resp = requests.get(f"{API_BASE_URL}/cameras/")
+        resp.raise_for_status()
+        cameras = resp.json()
+    except Exception as e:
+        return [
+            html.P(
+                f"Error loading cameras from backend: {e}",
+                style={"color": "red"},
+            )
+        ]
+
+    if not cameras:
+        return [html.P("No cameras configured yet.")]
+
+    cards = []
+    for cam in cameras:
+        camera_code = cam.get("camera_code") or cam.get("name")
+        if not camera_code:
+            continue
+
+        # URL de stream (ton endpoint FastAPI)
+        video_src = f"{API_BASE_URL}/cameras/{camera_code}/stream"
+
+        cards.append(
+            html.Div(
+                className="camera-card",
+                children=[
+                    html.Video(
+                        src=video_src,
+                        controls=True,
+                        muted=True,
+                        autoPlay=True,
+                        width="400",
+                    ),
+                    html.Div(
+                        className="camera-info",
+                        children=[
+                            html.P(f"Name: {cam.get('name', '')}"),
+                            html.P(f"Code: {camera_code}"),
+                            html.P(f"Route: {cam.get('route_id', '')}"),
+                            html.P(f"Source type: {cam.get('source_type', '')}"),
+                            html.P(
+                                f"Congestion Level: {cam.get('congestion_level', 'N/A')}"
+                            ),
+                            html.P(
+                                f"Vehicle Count: {cam.get('vehicle_count', 'N/A')}"
+                            ),
+                            html.P(
+                                f"Avg Speed: {cam.get('avg_speed_kmh', 'N/A')} km/h"
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        )
+
+    return cards
+
+
 # ---------- CALLBACK : TABLE + PAGINATION (Routes) ----------
 @app.callback(
     Output("routes-table-body", "children"),
@@ -589,7 +694,6 @@ def safe_int(v):
     State("current-page", "data"),
 )
 def update_routes_table_and_pagination(search_value, page_clicks, action_done, current_page):
-    # 1) Charger toutes les routes depuis FastAPI
     try:
         resp = requests.get(f"{API_BASE_URL}/routes/")
         resp.raise_for_status()
@@ -606,7 +710,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
         )
         return [error_row], [], current_page or 1
 
-    # 2) Filtre (id ou name ou description)
     if search_value:
         s = search_value.lower()
         filtered = [
@@ -622,7 +725,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     total = len(filtered)
     total_pages = max(1, math.ceil(total / PAGE_SIZE))
 
-    # 3) Gérer page courante
     triggered = ctx.triggered_id
     new_page = current_page or 1
 
@@ -640,18 +742,14 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
             except (TypeError, ValueError):
                 pass
     elif triggered == "route-search":
-        # changement de recherche -> reset page 1
         new_page = 1
     else:
-        # pour action_done ou premier rendu, on garde current_page
         new_page = max(1, min(new_page, total_pages))
 
-    # 4) Slice pour la page
     start = (new_page - 1) * PAGE_SIZE
     end = start + PAGE_SIZE
     page_routes = filtered[start:end]
 
-    # 5) Lignes du tableau
     if not page_routes:
         table_rows = [
             html.Tr(
@@ -680,7 +778,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                             html.Div(
                                 className="actions",
                                 children=[
-                                    # EDIT
                                     html.Button(
                                         id={
                                             "type": "open-edit-route-modal-btn",
@@ -691,10 +788,12 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                                         children=html.Img(
                                             src=app.get_asset_url("icons/edit.svg"),
                                             alt="Edit",
-                                            style={"width": "16px", "height": "16px"},
+                                            style={
+                                                "width": "16px",
+                                                "height": "16px",
+                                            },
                                         ),
                                     ),
-                                    # DELETE
                                     html.Button(
                                         id={
                                             "type": "delete-route-btn",
@@ -705,7 +804,10 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                                         children=html.Img(
                                             src=app.get_asset_url("icons/delete.svg"),
                                             alt="Delete",
-                                            style={"width": "16px", "height": "16px"},
+                                            style={
+                                                "width": "16px",
+                                                "height": "16px",
+                                            },
                                         ),
                                     ),
                                 ],
@@ -715,7 +817,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                 )
             )
 
-    # 6) Pagination UI
     if total <= PAGE_SIZE:
         pagination_children = []
     else:
@@ -725,7 +826,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                 html.Ul(
                     className="pagination",
                     children=[
-                        # Prev
                         html.Li(
                             className="page-item disabled"
                             if new_page == 1
@@ -736,7 +836,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                                 id={"type": "page-control", "index": "prev"},
                             ),
                         ),
-                        # pages
                         *[
                             html.Li(
                                 className=(
@@ -758,7 +857,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                             )
                             for p in pages_to_show
                         ],
-                        # Next
                         html.Li(
                             className="page-item disabled"
                             if new_page == total_pages
@@ -790,9 +888,8 @@ def toggle_add_route_modal(open_n, close_n, cancel_n, confirm_n):
     trig = ctx.triggered_id
 
     if trig == "open-add-route-modal-btn":
-        return "modal-overlay"  # ouvrir
+        return "modal-overlay"
 
-    # close / cancel / confirm -> ferme
     return "modal-overlay hidden"
 
 
@@ -815,9 +912,8 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
     trig = ctx.triggered_id
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
 
-    # ✅ Cas 1 : ouverture via bouton ✏️ (et n_clicks > 0)
     if isinstance(trig, dict) and trig.get("type") == "open-edit-route-modal-btn":
-        if not triggered_value:  # None ou 0 -> faux déclenchement, on ignore
+        if not triggered_value:
             return "modal-overlay hidden", "", "", "", "", "", ""
 
         route_id = trig.get("index")
@@ -826,11 +922,10 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
             resp.raise_for_status()
             r = resp.json()
         except Exception:
-            # En cas d'erreur backend, on ouvre quand même avec l'ID
             return "modal-overlay", route_id, "", "", "", "", ""
 
         return (
-            "modal-overlay",          # modal ouverte
+            "modal-overlay",
             r["id"],
             r["name"],
             r.get("length_km") or "",
@@ -839,7 +934,6 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
             r.get("priority") or "",
         )
 
-    # ✅ Cas 2 : fermeture (croix / Cancel / Save)
     return "modal-overlay hidden", "", "", "", "", "", ""
 
 
@@ -883,7 +977,7 @@ def routes_crud_actions(
     trig = ctx.triggered_id
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
 
-    # 🟢 ADD
+    # ADD
     if trig == "confirm-add-route-modal-btn" and triggered_value:
         if not add_id or not add_name:
             return str(time.time())
@@ -909,7 +1003,7 @@ def routes_crud_actions(
 
         return str(time.time())
 
-    # 🟡 EDIT
+    # EDIT
     if trig == "confirm-edit-route-modal-btn" and triggered_value:
         if not edit_id:
             return str(time.time())
@@ -941,7 +1035,7 @@ def routes_crud_actions(
 
         return str(time.time())
 
-    # 🔴 DELETE
+    # DELETE
     if isinstance(trig, dict) and trig.get("type") == "delete-route-btn" and triggered_value:
         route_id = trig.get("index")
         try:
@@ -951,8 +1045,8 @@ def routes_crud_actions(
 
         return str(time.time())
 
-    # Aucun vrai clic -> ne rien faire
     return dash.no_update
+
 
 if __name__ == "__main__":
     app.run(debug=True, port=8050)

@@ -5,6 +5,7 @@ import threading
 import time
 from datetime import datetime
 from typing import Dict
+from pathlib import Path
 
 import cv2
 import pika
@@ -31,17 +32,36 @@ from ..services.redis_camera_service import store_latest_frame
 
 
 # Caméras en live + mapping vers VideoCapture
-LIVE_CAMERAS = set()       # ex: {"CAM_1", "CAM_2"}
+LIVE_CAMERAS = set()       # ex: {"cam1", "cam_day"}
 CAPTURES: Dict[str, cv2.VideoCapture] = {}  # camera_code -> cv2.VideoCapture
 
 # YOLO global (chargé une seule fois)
 DETECTOR = YoloVehicleDetector(model_path="yolov8n.pt")  # adapte le chemin si besoin
 
 
+def _resolve_video_path(source_type: str, source_url: str) -> str:
+    """
+    Normalise le chemin vidéo:
+    - si source_type == 'local' :
+        * si chemin absolu -> on l'utilise tel quel
+        * sinon -> on le joint à VIDEO_BASE_PATH
+    - sinon (rtsp/http) -> on renvoie l'URL brute
+    """
+    if source_type != "local":
+        return source_url
+
+    p = Path(source_url)
+    if p.is_absolute():
+        return str(p)
+
+    return str(VIDEO_BASE_PATH / source_url)
+
+
 def open_capture_for_camera(camera_code: str) -> cv2.VideoCapture:
     """
     Ouvre (ou récupère) un VideoCapture pour une caméra donnée.
     Source vidéo = camera.source_url (local file ou stream).
+    ⚠️ On ne manipule PLUS d'objet Camera, seulement des tuples de champs.
     """
     # Si déjà ouvert et valide -> on réutilise
     if camera_code in CAPTURES:
@@ -52,24 +72,24 @@ def open_capture_for_camera(camera_code: str) -> cv2.VideoCapture:
             cap.release()
             del CAPTURES[camera_code]
 
-    # Récupérer la caméra en DB
+    # Récupérer juste les champs nécessaires en tuple
     db = SessionLocal()
     try:
-        camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
+        row = (
+            db.query(Camera.source_type, Camera.source_url)
+            .filter(Camera.camera_code == camera_code)
+            .first()
+        )
     finally:
         db.close()
 
-    if not camera:
+    if not row:
         raise RuntimeError(f"Camera {camera_code} not found in DB")
 
-    # Si source_type = 'local', source_url est le nom de fichier dans static/videos
-    if camera.source_type == "local":
-        video_path = VIDEO_BASE_PATH / camera.source_url
-    else:
-        # RTSP, HTTP, etc. (on prend la valeur brute)
-        video_path = camera.source_url
+    source_type, source_url = row
+    video_path = _resolve_video_path(source_type, source_url)
 
-    cap = cv2.VideoCapture(str(video_path))
+    cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise RuntimeError(f"Cannot open video for camera {camera_code} at {video_path}")
 
@@ -101,16 +121,19 @@ def process_camera_once(camera_code: str):
     processing_time = time.time() - start_t
     timestamp = datetime.utcnow()
 
-    # Récupération route_id & camera_id dans la DB
+    # 🔹 Récupération route_id, camera_id, video_filename SANS objet Camera
     db = SessionLocal()
     try:
-        camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
-        if not camera:
+        row = (
+            db.query(Camera.route_id, Camera.id, Camera.source_url)
+                .filter(Camera.camera_code == camera_code)
+                .first()
+        )
+        if not row:
             print(f"[WORKER] Camera {camera_code} not found in DB")
             return
 
-        route_id = camera.route_id
-        camera_id = camera.id
+        route_id, camera_id, video_filename = row
 
         # Construire TrafficMetric + VehicleDetections
         metric, vd_list = build_metric_and_detections(
@@ -124,12 +147,12 @@ def process_camera_once(camera_code: str):
         db.add(metric)
         for vd in vd_list:
             db.add(vd)
-        db.commit()
 
+        db.commit()
     finally:
         db.close()
 
-    # Construire le CameraFrame pour Redis
+    # 🔹 Construire le CameraFrame pour Redis (on n'utilise plus Camera ici)
     vehicle_count = len(detections)
     congestion_level, _ = compute_congestion_level(vehicle_count)
 
@@ -140,10 +163,10 @@ def process_camera_once(camera_code: str):
     frame_payload = CameraFrame(
         camera_code=camera_code,
         route_id=route_id,
-        video_filename=camera.source_url,  # ex: "cam1_day.mp4"
+        video_filename=video_filename,  # ex: "static/videos/cam1_day.mp4"
         timestamp=timestamp,
         vehicle_count=vehicle_count,
-        avg_speed_kmh=0.0,  # tu pourras la calculer plus tard
+        avg_speed_kmh=0.0,
         congestion_level=congestion_level,
         is_online=True,
         fps=fps,
@@ -180,7 +203,6 @@ def handle_message(ch, method, properties, body: bytes):
 
         if command == "start_stream":
             LIVE_CAMERAS.add(camera_code)
-            # On pousse un premier frame tout de suite
             try:
                 process_camera_once(camera_code)
             except Exception as e:
@@ -190,7 +212,6 @@ def handle_message(ch, method, properties, body: bytes):
             LIVE_CAMERAS.discard(camera_code)
 
         elif command == "snapshot":
-            # Traitement one-shot sans activer le "live"
             try:
                 process_camera_once(camera_code)
             except Exception as e:
@@ -217,7 +238,7 @@ def metrics_loop():
                 process_camera_once(camera_code)
             except Exception as e:
                 print(f"[WORKER] Error processing camera {camera_code}: {e}")
-        time.sleep(1)  # fréquence globale : 1 seconde entre deux tours
+        time.sleep(1)  # 1 seconde entre deux tours
 
 
 def main():
