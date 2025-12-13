@@ -14,10 +14,9 @@ load_dotenv(dotenv_path=ENV_PATH)
 # ---------- DATABASE ----------
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://postgres:ghaith@localhost:5432/traffic_db",
+    "postgresql://postgres:haya@localhost:5432/traffic_db",
 )
 
-print(">>> EFFECTIVE DATABASE_URL =", DATABASE_URL)
 
 # ---------- CORS ----------
 CORS_ORIGINS = [

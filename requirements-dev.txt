@@ -1,0 +1,3 @@
+-r backend/requirements_api.txt
+-r backend/requirements_worker.txt
+-r frontend/requirements_fe.txt

@@ -1,7 +1,7 @@
 # backend/schemas/camera_schemas.py
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class CameraBase(BaseModel):
@@ -21,11 +21,27 @@ class CameraUpdate(BaseModel):
     source_url: Optional[str]
     is_active: Optional[bool]
 
-class CameraResponse(CameraBase):
-    id: int
+from pydantic import BaseModel, ConfigDict
+from typing import Optional
 
-    class Config:
-        orm_mode = True  # Permet de convertir un objet SQLAlchemy en Pydantic
+class CameraResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    camera_code: str
+    name: str
+    route_id: str
+    source_type: str
+    source_url: str
+    is_active: bool
+
+    location_lat: Optional[float] = None
+    location_lon: Optional[float] = None
+
+    congestion_level: str = "N/A"
+    vehicle_count: int = 0
+    avg_speed_kmh: float = 0.0
+
 
 class CameraFrame(BaseModel):
     camera_code: str

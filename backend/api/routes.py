@@ -64,7 +64,7 @@ def update_route(route_id: str, route_update: schemas.RouteUpdate, db: Session =
         )
 
     # Appliquer uniquement les champs fournis
-    update_data = route_update.dict(exclude_unset=True)
+    update_data = route_update.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(route, key, value)
 

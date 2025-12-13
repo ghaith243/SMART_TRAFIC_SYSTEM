@@ -32,7 +32,7 @@ app.mount(
 
 @app.on_event("startup")
 def on_startup():
-    init_db()
+    pass
 
 
 @app.get("/")

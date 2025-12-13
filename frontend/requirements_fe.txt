@@ -1,0 +1,4 @@
+dash>=2,<3
+dash-bootstrap-components>=1,<2
+requests>=2,<3
+plotly>=5,<6

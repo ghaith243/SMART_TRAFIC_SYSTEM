@@ -38,6 +38,8 @@ CAPTURES: Dict[str, cv2.VideoCapture] = {}  # camera_code -> cv2.VideoCapture
 # YOLO global (chargé une seule fois)
 DETECTOR = YoloVehicleDetector(model_path="yolov8n.pt")  # adapte le chemin si besoin
 
+LOCK = threading.Lock()
+
 
 def _resolve_video_path(source_type: str, source_url: str) -> str:
     """
@@ -210,6 +212,9 @@ def handle_message(ch, method, properties, body: bytes):
 
         elif command == "stop_stream":
             LIVE_CAMERAS.discard(camera_code)
+            cap = CAPTURES.pop(camera_code, None)
+            if cap:
+                cap.release()
 
         elif command == "snapshot":
             try:
