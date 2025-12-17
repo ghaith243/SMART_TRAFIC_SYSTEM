@@ -6,10 +6,12 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import tuple_
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Camera, Route
+from ..models import Camera, Route, TrafficMetric, VehicleDetection
 from ..schemas.camera_schemas import CameraCreate, CameraUpdate, CameraResponse, CameraFrame
 from ..services.redis_camera_service import get_latest_frame, get_latest_annotated_jpeg
 from ..messaging.rabbitmq_camera import publish_camera_command
@@ -66,6 +68,112 @@ def list_cameras(db: Session = Depends(get_db)):
         )
 
     return result
+
+
+def _camera_response_with_metrics(camera: Camera) -> CameraResponse:
+    frame = get_latest_frame(camera.camera_code)
+    return CameraResponse(
+        id=camera.id,
+        camera_code=camera.camera_code,
+        name=camera.name,
+        route_id=camera.route_id,
+        source_type=camera.source_type,
+        source_url=camera.source_url,
+        is_active=camera.is_active,
+        location_lat=getattr(camera, "location_lat", None),
+        location_lon=getattr(camera, "location_lon", None),
+        congestion_level=frame.congestion_level if frame else "N/A",
+        vehicle_count=frame.vehicle_count if frame else 0,
+        avg_speed_kmh=frame.avg_speed_kmh if frame else 0.0,
+    )
+
+
+# =========================
+# GET / UPDATE / DELETE BY camera_code
+# =========================
+@router.get("/{camera_code}", response_model=CameraResponse)
+def get_camera(camera_code: str, db: Session = Depends(get_db)):
+    camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    return _camera_response_with_metrics(camera)
+
+
+@router.put("/{camera_code}", response_model=CameraResponse)
+def update_camera(camera_code: str, payload: CameraUpdate, db: Session = Depends(get_db)):
+    camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+
+    # Pydantic v2: model_dump (dict reste un alias mais deprecated)
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        return _camera_response_with_metrics(camera)
+
+    if "route_id" in data and data["route_id"] is not None:
+        route = db.query(Route).filter(Route.id == data["route_id"]).first()
+        if not route:
+            raise HTTPException(status_code=400, detail="Route not found")
+
+    for key, value in data.items():
+        setattr(camera, key, value)
+
+    try:
+        db.commit()
+        db.refresh(camera)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Database error while updating camera")
+
+    return _camera_response_with_metrics(camera)
+
+
+@router.delete("/{camera_code}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_camera(camera_code: str, db: Session = Depends(get_db)):
+    camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+
+    try:
+        # Minimiser les races avec le worker (qui peut encore écrire des métriques)
+        camera.is_active = False
+        db.commit()
+        db.refresh(camera)
+
+        metric_keys = (
+            db.query(
+                TrafficMetric.route_id.label("route_id"),
+                TrafficMetric.timestamp.label("metric_timestamp"),
+            )
+            .filter(TrafficMetric.camera_id == camera.id)
+            .subquery()
+        )
+
+        # Supprimer d'abord les detections liées aux métriques de cette caméra
+        db.query(VehicleDetection).filter(
+            tuple_(VehicleDetection.route_id, VehicleDetection.metric_timestamp).in_(
+                db.query(metric_keys.c.route_id, metric_keys.c.metric_timestamp)
+            )
+        ).delete(synchronize_session=False)
+
+        (
+            db.query(TrafficMetric)
+            .filter(TrafficMetric.camera_id == camera.id)
+            .delete(synchronize_session=False)
+        )
+        db.delete(camera)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Camera cannot be deleted because it is referenced by other records",
+        )
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Database error while deleting camera")
+
+    return None
 
 
 # =========================

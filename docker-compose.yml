@@ -61,6 +61,8 @@ services:
     ports:
       - "8000:8000"
     volumes:
+      # Dev: monter le code pour refléter les changements sans rebuild
+      - ./backend:/app/backend
       - ./backend/static/videos:/app/backend/static/videos
     command: >
       sh -c "python -m backend.init_db &&
@@ -109,6 +111,8 @@ services:
       # (optionnel) si tu veux fixer un chemin modèle dans ton code
       # YOLO_MODEL_PATH: /app/models/yolov8s.pt
     volumes:
+      # Dev: garder le worker synchronisé avec le code local
+      - ./backend:/app/backend
       - ./backend/static/videos:/app/backend/static/videos
 
       # ✅ volume persistant pour modèles/caches YOLO

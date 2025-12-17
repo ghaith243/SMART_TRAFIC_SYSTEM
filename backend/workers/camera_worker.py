@@ -19,6 +19,7 @@ from ..services.redis_camera_service import store_latest_frame, store_latest_ann
 
 LIVE_CAMERAS = set()
 CAPTURES: Dict[str, cv2.VideoCapture] = {}
+CAPTURE_SOURCES: Dict[str, str] = {}
 
 # Lissage (stabilité de congestion)
 SMOOTH_WINDOW = 10
@@ -91,39 +92,40 @@ def draw_detections(frame, detections, vehicle_count: int, congestion_level: str
 
 
 def open_capture_for_camera(camera_code: str) -> cv2.VideoCapture:
-    if camera_code in CAPTURES:
-        cap = CAPTURES[camera_code]
-        if cap.isOpened():
-            return cap
-        cap.release()
-        del CAPTURES[camera_code]
-
-    db = SessionLocal()
-    try:
-        row = (
-            db.query(Camera.source_type, Camera.source_url)
-            .filter(Camera.camera_code == camera_code)
-            .first()
-        )
-    finally:
-        db.close()
-
-    if not row:
-        raise RuntimeError(f"Camera {camera_code} not found in DB")
-
-    source_type, source_url = row
-    resolved = _resolve_source(source_type, source_url)
-
-    # Windows + mp4 : CAP_FFMPEG aide souvent
-    cap = cv2.VideoCapture(resolved, cv2.CAP_FFMPEG)
-    if not cap.isOpened():
-        raise RuntimeError(f"Cannot open video for {camera_code} at {resolved}")
-
-    CAPTURES[camera_code] = cap
-    return cap
+    raise RuntimeError("Use get_capture_for_camera(resolved_source=...) instead")
 
 
-def load_active_cameras_into_live():
+def get_capture_for_camera(camera_code: str, resolved_source: str) -> cv2.VideoCapture:
+    with LOCK:
+        existing = CAPTURES.get(camera_code)
+        existing_source = CAPTURE_SOURCES.get(camera_code)
+
+        if (
+            existing is not None
+            and existing.isOpened()
+            and existing_source == resolved_source
+        ):
+            return existing
+
+        if existing is not None:
+            try:
+                existing.release()
+            except Exception:
+                pass
+            CAPTURES.pop(camera_code, None)
+            CAPTURE_SOURCES.pop(camera_code, None)
+
+        # Windows + mp4 : CAP_FFMPEG aide souvent
+        cap = cv2.VideoCapture(resolved_source, cv2.CAP_FFMPEG)
+        if not cap.isOpened():
+            raise RuntimeError(f"Cannot open video for {camera_code} at {resolved_source}")
+
+        CAPTURES[camera_code] = cap
+        CAPTURE_SOURCES[camera_code] = resolved_source
+        return cap
+
+
+def refresh_live_cameras_from_db():
     db = SessionLocal()
     try:
         rows = db.query(Camera.camera_code).filter(Camera.is_active == True).all()
@@ -131,8 +133,20 @@ def load_active_cameras_into_live():
         db.close()
 
     with LOCK:
-        for (code,) in rows:
-            LIVE_CAMERAS.add(code)
+        active = {code for (code,) in rows}
+        # Remplacer le set (permet de retirer caméras désactivées/supprimées)
+        LIVE_CAMERAS.clear()
+        LIVE_CAMERAS.update(active)
+
+        # Nettoyer les captures qui ne sont plus actives
+        for code in list(CAPTURES.keys()):
+            if code not in active:
+                try:
+                    CAPTURES[code].release()
+                except Exception:
+                    pass
+                CAPTURES.pop(code, None)
+                CAPTURE_SOURCES.pop(code, None)
 
 def get_road_mask(camera_code: str, frame) -> "np.ndarray":
     h, w = frame.shape[:2]
@@ -190,7 +204,32 @@ def occupancy_ratio_on_road(frame, detections, road_mask) -> float:
     return min(occ_area / road_area, 1.0)
 
 def process_camera_once(camera_code: str):
-    cap = open_capture_for_camera(camera_code)
+    # Lire la config caméra à chaque tick (permet de prendre en compte un update source_url)
+    db = SessionLocal()
+    try:
+        row = (
+            db.query(
+                Camera.route_id,
+                Camera.id,
+                Camera.source_type,
+                Camera.source_url,
+                Camera.is_active,
+            )
+            .filter(Camera.camera_code == camera_code)
+            .first()
+        )
+    finally:
+        db.close()
+
+    if not row:
+        return
+
+    route_id, camera_id, source_type, source_url, is_active = row
+    if not is_active:
+        return
+
+    resolved = _resolve_source(source_type, source_url)
+    cap = get_capture_for_camera(camera_code, resolved_source=resolved)
 
     ok, frame = cap.read()
     if not ok:
@@ -232,16 +271,6 @@ def process_camera_once(camera_code: str):
 
     db = SessionLocal()
     try:
-        row = (
-            db.query(Camera.route_id, Camera.id, Camera.source_url)
-            .filter(Camera.camera_code == camera_code)
-            .first()
-        )
-        if not row:
-            return
-
-        route_id, camera_id, video_filename = row
-
         metric, vd_list = build_metric_and_detections(
             route_id=route_id,
             camera_id=camera_id,
@@ -264,7 +293,7 @@ def process_camera_once(camera_code: str):
     frame_payload = CameraFrame(
         camera_code=camera_code,
         route_id=route_id,
-        video_filename=video_filename,
+        video_filename=source_url,
         timestamp=timestamp,
         vehicle_count=vehicle_count,
         avg_speed_kmh=0.0,
@@ -283,7 +312,7 @@ def metrics_loop():
         now = time.time()
 
         if now - last_refresh > 5:
-            load_active_cameras_into_live()
+            refresh_live_cameras_from_db()
             last_refresh = now
 
         if not LIVE_CAMERAS:
@@ -313,7 +342,7 @@ def occupancy_ratio_from_detections(frame, detections) -> float:
 
 def main():
     print("[WORKER] Starting (auto-live active cameras)...")
-    load_active_cameras_into_live()
+    refresh_live_cameras_from_db()
     t = threading.Thread(target=metrics_loop, daemon=True)
     t.start()
 
