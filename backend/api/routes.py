@@ -1,6 +1,7 @@
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -82,6 +83,72 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
             detail=f"Route {route_id} non trouvée",
         )
 
-    db.delete(route)
-    db.commit()
+    try:
+        # Désactiver les caméras liées (évite que le worker continue d'écrire)
+        camera_ids = [
+            cid
+            for (cid,) in (
+                db.query(models.Camera.id).filter(models.Camera.route_id == route_id).all()
+            )
+        ]
+
+        # Désactiver d'abord + commit pour réduire les races avec le worker
+        if camera_ids:
+            (
+                db.query(models.Camera)
+                .filter(models.Camera.id.in_(camera_ids))
+                .update({models.Camera.is_active: False}, synchronize_session=False)
+            )
+        else:
+            (
+                db.query(models.Camera)
+                .filter(models.Camera.route_id == route_id)
+                .update({models.Camera.is_active: False}, synchronize_session=False)
+            )
+        db.commit()
+
+        # Supprimer d'abord les données dépendantes
+        # VehicleDetection dépend de TrafficMetric via FK composite (route_id + timestamp)
+        db.query(models.VehicleDetection).filter(models.VehicleDetection.route_id == route_id).delete(
+            synchronize_session=False
+        )
+        db.query(models.TrafficMetric).filter(models.TrafficMetric.route_id == route_id).delete(
+            synchronize_session=False
+        )
+        if camera_ids:
+            db.query(models.TrafficMetric).filter(models.TrafficMetric.camera_id.in_(camera_ids)).delete(
+                synchronize_session=False
+            )
+        db.query(models.TrafficIncident).filter(models.TrafficIncident.route_id == route_id).delete(
+            synchronize_session=False
+        )
+        db.query(models.TrafficPrediction).filter(models.TrafficPrediction.route_id == route_id).delete(
+            synchronize_session=False
+        )
+        db.query(models.RoadEdge).filter(models.RoadEdge.route_id == route_id).delete(
+            synchronize_session=False
+        )
+
+        # Supprimer les caméras liées
+        if camera_ids:
+            db.query(models.Camera).filter(models.Camera.id.in_(camera_ids)).delete(
+                synchronize_session=False
+            )
+        else:
+            db.query(models.Camera).filter(models.Camera.route_id == route_id).delete(
+                synchronize_session=False
+            )
+
+        # Supprimer la route
+        db.delete(route)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Route cannot be deleted because it is referenced by other records",
+        )
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Database error while deleting route")
     return None

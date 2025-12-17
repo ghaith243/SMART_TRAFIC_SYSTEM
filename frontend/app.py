@@ -416,41 +416,34 @@ def build_edit_camera_modal():
 def build_confirm_delete_route_modal():
     return html.Div(
         id="confirm-delete-route-modal",
-        className="modal-overlay hidden",
+        className="modal-overlay hidden swal-overlay",
         children=[
             html.Div(
-                className="modal",
+                className="modal swal-modal",
                 children=[
                     html.Div(
-                        className="modal-header",
-                        children=[
-                            html.H2("Confirm Delete", className="modal-title"),
-                            html.Button(
-                                "×",
-                                id="close-confirm-delete-route-modal-btn",
-                                className="close-btn",
-                                type="button",
-                            ),
-                        ],
+                        className="swal-icon swal-icon--warning",
+                        children=html.Span("!", className="swal-icon__text"),
+                    ),
+                    html.Div("Are you sure?", className="swal-title"),
+                    html.Div(
+                        id="confirm-delete-route-subtitle",
+                        className="swal-subtitle",
+                        children="You won't be able to revert this!",
                     ),
                     html.Div(
-                        id="confirm-delete-route-message",
-                        className="overlay-line",
-                        children="Are you sure?",
-                    ),
-                    html.Div(
-                        className="form-footer",
+                        className="swal-actions",
                         children=[
                             html.Button(
-                                "Delete",
+                                "Yes, delete it!",
                                 id="confirm-delete-route-modal-btn",
-                                className="btn-btn btn-btn-primary",
+                                className="swal-btn swal-btn--confirm",
                                 type="button",
                             ),
                             html.Button(
-                                "Cancel",
+                                "No, cancel!",
                                 id="cancel-delete-route-modal-btn",
-                                className="btn-btn btn-btn-secondary",
+                                className="swal-btn swal-btn--cancel",
                                 type="button",
                             ),
                         ],
@@ -464,34 +457,23 @@ def build_confirm_delete_route_modal():
 def build_routes_feedback_modal():
     return html.Div(
         id="routes-feedback-modal",
-        className="modal-overlay hidden",
+        className="modal-overlay hidden swal-overlay",
         children=[
             html.Div(
-                className="modal",
+                className="modal swal-modal swal-modal--feedback",
                 children=[
-                    html.Div(
-                        className="modal-header",
-                        children=[
-                            html.H2(id="routes-feedback-title", className="modal-title"),
-                            html.Button(
-                                "×",
-                                id="close-routes-feedback-modal-btn",
-                                className="close-btn",
-                                type="button",
-                            ),
-                        ],
-                    ),
+                    html.Div(id="routes-feedback-icon", className="swal-icon"),
                     html.Div(
                         id="routes-feedback-message",
-                        className="overlay-line",
+                        className="swal-title",
                     ),
                     html.Div(
-                        className="form-footer",
+                        className="swal-actions swal-actions--single",
                         children=[
                             html.Button(
                                 "OK",
                                 id="ok-routes-feedback-modal-btn",
-                                className="btn-btn btn-btn-primary",
+                                className="swal-btn swal-btn--confirm",
                                 type="button",
                             ),
                         ],
@@ -505,41 +487,34 @@ def build_routes_feedback_modal():
 def build_confirm_delete_camera_modal():
     return html.Div(
         id="confirm-delete-camera-modal",
-        className="modal-overlay hidden",
+        className="modal-overlay hidden swal-overlay",
         children=[
             html.Div(
-                className="modal",
+                className="modal swal-modal",
                 children=[
                     html.Div(
-                        className="modal-header",
-                        children=[
-                            html.H2("Confirm Delete", className="modal-title"),
-                            html.Button(
-                                "×",
-                                id="close-confirm-delete-camera-modal-btn",
-                                className="close-btn",
-                                type="button",
-                            ),
-                        ],
+                        className="swal-icon swal-icon--warning",
+                        children=html.Span("!", className="swal-icon__text"),
+                    ),
+                    html.Div("Are you sure?", className="swal-title"),
+                    html.Div(
+                        id="confirm-delete-camera-subtitle",
+                        className="swal-subtitle",
+                        children="You won't be able to revert this!",
                     ),
                     html.Div(
-                        id="confirm-delete-camera-message",
-                        className="overlay-line",
-                        children="Are you sure?",
-                    ),
-                    html.Div(
-                        className="form-footer",
+                        className="swal-actions",
                         children=[
                             html.Button(
-                                "Delete",
+                                "Yes, delete it!",
                                 id="confirm-delete-camera-modal-btn",
-                                className="btn-btn btn-btn-primary",
+                                className="swal-btn swal-btn--confirm",
                                 type="button",
                             ),
                             html.Button(
-                                "Cancel",
+                                "No, cancel!",
                                 id="cancel-delete-camera-modal-btn",
-                                className="btn-btn btn-btn-secondary",
+                                className="swal-btn swal-btn--cancel",
                                 type="button",
                             ),
                         ],
@@ -553,34 +528,23 @@ def build_confirm_delete_camera_modal():
 def build_cameras_feedback_modal():
     return html.Div(
         id="cameras-feedback-modal",
-        className="modal-overlay hidden",
+        className="modal-overlay hidden swal-overlay",
         children=[
             html.Div(
-                className="modal",
+                className="modal swal-modal swal-modal--feedback",
                 children=[
-                    html.Div(
-                        className="modal-header",
-                        children=[
-                            html.H2(id="cameras-feedback-title", className="modal-title"),
-                            html.Button(
-                                "×",
-                                id="close-cameras-feedback-modal-btn",
-                                className="close-btn",
-                                type="button",
-                            ),
-                        ],
-                    ),
+                    html.Div(id="cameras-feedback-icon", className="swal-icon"),
                     html.Div(
                         id="cameras-feedback-message",
-                        className="overlay-line",
+                        className="swal-title",
                     ),
                     html.Div(
-                        className="form-footer",
+                        className="swal-actions swal-actions--single",
                         children=[
                             html.Button(
                                 "OK",
                                 id="ok-cameras-feedback-modal-btn",
-                                className="btn-btn btn-btn-primary",
+                                className="swal-btn swal-btn--confirm",
                                 type="button",
                             ),
                         ],
@@ -1036,6 +1000,10 @@ app.layout = html.Div(
         dcc.Store(id="current-page", data=1),
         dcc.Store(id="pending-delete-route-id"),
         dcc.Store(id="pending-delete-camera-code"),
+        dcc.Store(id="routes-feedback-status"),
+        dcc.Store(id="cameras-feedback-status"),
+        dcc.Interval(id="routes-feedback-autoclose", interval=2500, n_intervals=0, disabled=True),
+        dcc.Interval(id="cameras-feedback-autoclose", interval=2500, n_intervals=0, disabled=True),
         html.Div(id="routes-action-done", style={"display": "none"}),
         html.Div(id="cameras-action-done", style={"display": "none"}),
         build_top_navbar(),
@@ -1397,8 +1365,10 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
 @app.callback(
     Output("routes-action-done", "children"),
     Output("routes-feedback-modal", "className", allow_duplicate=True),
-    Output("routes-feedback-title", "children", allow_duplicate=True),
     Output("routes-feedback-message", "children", allow_duplicate=True),
+    Output("routes-feedback-status", "data", allow_duplicate=True),
+    Output("routes-feedback-autoclose", "disabled", allow_duplicate=True),
+    Output("routes-feedback-autoclose", "n_intervals", allow_duplicate=True),
     Input("confirm-add-route-modal-btn", "n_clicks"),
     Input("confirm-edit-route-modal-btn", "n_clicks"),
     State("add-route-id", "value"),
@@ -1437,7 +1407,7 @@ def routes_crud_actions(
     # ADD
     if trig == "confirm-add-route-modal-btn" and triggered_value:
         if not add_id or not add_name:
-            return str(time.time()), dash.no_update, dash.no_update, dash.no_update
+            return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
         payload = {"id": add_id, "name": add_name, "priority": safe_int(add_priority) or 1}
         length_val = safe_float(add_length)
@@ -1459,13 +1429,27 @@ def routes_crud_actions(
             ok = False
 
         if ok:
-            return str(time.time()), "modal-overlay", "Success", f"Route {add_id} created successfully."
-        return str(time.time()), "modal-overlay", "Error", f"Failed to create route {add_id}."
+            return (
+                str(time.time()),
+                "modal-overlay swal-overlay swal--success",
+                f"Route {add_id} created successfully.",
+                "success",
+                False,
+                0,
+            )
+        return (
+            str(time.time()),
+            "modal-overlay swal-overlay swal--error",
+            f"Failed to create route {add_id}.",
+            "error",
+            True,
+            0,
+        )
 
     # EDIT
     if trig == "confirm-edit-route-modal-btn" and triggered_value:
         if not edit_id:
-            return str(time.time()), dash.no_update, dash.no_update, dash.no_update
+            return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
         payload = {}
         if edit_name not in (None, "", " "):
@@ -1496,18 +1480,32 @@ def routes_crud_actions(
                 ok = False
 
             if ok:
-                return str(time.time()), "modal-overlay", "Success", f"Route {edit_id} updated successfully."
-            return str(time.time()), "modal-overlay", "Error", f"Failed to update route {edit_id}."
+                return (
+                    str(time.time()),
+                    "modal-overlay swal-overlay swal--success",
+                    f"Route {edit_id} updated successfully.",
+                    "success",
+                    False,
+                    0,
+                )
+            return (
+                str(time.time()),
+                "modal-overlay swal-overlay swal--error",
+                f"Failed to update route {edit_id}.",
+                "error",
+                True,
+                0,
+            )
 
-        return str(time.time()), dash.no_update, dash.no_update, dash.no_update
+        return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-    return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
 
 # ---------- CONFIRM DELETE ROUTE (custom modal) ----------
 @app.callback(
     Output("confirm-delete-route-modal", "className"),
-    Output("confirm-delete-route-message", "children"),
+    Output("confirm-delete-route-subtitle", "children"),
     Output("pending-delete-route-id", "data"),
     Input({"type": "delete-route-btn", "index": ALL}, "n_clicks"),
     prevent_initial_call=True,
@@ -1518,7 +1516,11 @@ def prompt_delete_route(delete_clicks):
 
     if isinstance(trig, dict) and trig.get("type") == "delete-route-btn" and triggered_value:
         route_id = trig.get("index")
-        return "modal-overlay", f"Are you sure you want to delete route {route_id}?", route_id
+        return (
+            "modal-overlay swal-overlay",
+            f"You won't be able to revert this! (Route: {route_id})",
+            route_id,
+        )
 
     return dash.no_update, dash.no_update, dash.no_update
 
@@ -1526,14 +1528,13 @@ def prompt_delete_route(delete_clicks):
 @app.callback(
     Output("confirm-delete-route-modal", "className", allow_duplicate=True),
     Output("pending-delete-route-id", "data", allow_duplicate=True),
-    Input("close-confirm-delete-route-modal-btn", "n_clicks"),
     Input("cancel-delete-route-modal-btn", "n_clicks"),
     prevent_initial_call=True,
 )
-def close_delete_route_modal(close_n, cancel_n):
-    if not (close_n or cancel_n):
+def close_delete_route_modal(cancel_n):
+    if not cancel_n:
         return dash.no_update, dash.no_update
-    return "modal-overlay hidden", None
+    return "modal-overlay hidden swal-overlay", None
 
 
 @app.callback(
@@ -1541,8 +1542,10 @@ def close_delete_route_modal(close_n, cancel_n):
     Output("confirm-delete-route-modal", "className", allow_duplicate=True),
     Output("pending-delete-route-id", "data", allow_duplicate=True),
     Output("routes-feedback-modal", "className", allow_duplicate=True),
-    Output("routes-feedback-title", "children", allow_duplicate=True),
     Output("routes-feedback-message", "children", allow_duplicate=True),
+    Output("routes-feedback-status", "data", allow_duplicate=True),
+    Output("routes-feedback-autoclose", "disabled", allow_duplicate=True),
+    Output("routes-feedback-autoclose", "n_intervals", allow_duplicate=True),
     Input("confirm-delete-route-modal-btn", "n_clicks"),
     State("pending-delete-route-id", "data"),
     prevent_initial_call=True,
@@ -1550,6 +1553,8 @@ def close_delete_route_modal(close_n, cancel_n):
 def confirm_delete_route(n, pending_route_id):
     if not n or not pending_route_id:
         return (
+            dash.no_update,
+            dash.no_update,
             dash.no_update,
             dash.no_update,
             dash.no_update,
@@ -1569,32 +1574,58 @@ def confirm_delete_route(n, pending_route_id):
     if ok:
         return (
             str(time.time()),
-            "modal-overlay hidden",
+            "modal-overlay hidden swal-overlay",
             None,
-            "modal-overlay",
-            "Success",
+            "modal-overlay swal-overlay swal--success",
             f"Route {pending_route_id} deleted successfully.",
+            "success",
+            False,
+            0,
         )
     return (
         str(time.time()),
-        "modal-overlay hidden",
+        "modal-overlay hidden swal-overlay",
         None,
-        "modal-overlay",
-        "Error",
+        "modal-overlay swal-overlay swal--error",
         f"Failed to delete route {pending_route_id}.",
+        "error",
+        True,
+        0,
     )
 
 
 @app.callback(
     Output("routes-feedback-modal", "className", allow_duplicate=True),
-    Input("close-routes-feedback-modal-btn", "n_clicks"),
+    Output("routes-feedback-status", "data", allow_duplicate=True),
+    Output("routes-feedback-autoclose", "disabled", allow_duplicate=True),
+    Output("routes-feedback-autoclose", "n_intervals", allow_duplicate=True),
     Input("ok-routes-feedback-modal-btn", "n_clicks"),
     prevent_initial_call=True,
 )
-def close_routes_feedback_modal(close_n, ok_n):
-    if not (close_n or ok_n):
-        return dash.no_update
-    return "modal-overlay hidden"
+def close_routes_feedback_modal(ok_n):
+    if not ok_n:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    return "modal-overlay hidden swal-overlay", None, True, 0
+
+
+@app.callback(
+    Output("routes-feedback-modal", "className", allow_duplicate=True),
+    Output("routes-feedback-status", "data", allow_duplicate=True),
+    Output("routes-feedback-autoclose", "disabled", allow_duplicate=True),
+    Input("routes-feedback-autoclose", "n_intervals"),
+    State("routes-feedback-modal", "className"),
+    State("routes-feedback-status", "data"),
+    prevent_initial_call=True,
+)
+def autoclose_routes_feedback(n, modal_class, status):
+    if not n:
+        return dash.no_update, dash.no_update, dash.no_update
+
+    is_open = modal_class and ("hidden" not in modal_class)
+    if is_open and status == "success":
+        return "modal-overlay hidden swal-overlay", None, True
+
+    return dash.no_update, dash.no_update, dash.no_update
 
 
 # ---------- ADD CAMERA MODAL OPEN/CLOSE ----------
@@ -1670,8 +1701,10 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
 @app.callback(
     Output("cameras-action-done", "children", allow_duplicate=True),
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
-    Output("cameras-feedback-title", "children", allow_duplicate=True),
     Output("cameras-feedback-message", "children", allow_duplicate=True),
+    Output("cameras-feedback-status", "data", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "disabled", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "n_intervals", allow_duplicate=True),
     Input("confirm-edit-camera-modal-btn", "n_clicks"),
     State("edit-camera-code", "value"),
     State("edit-camera-name", "value"),
@@ -1696,7 +1729,7 @@ def cameras_update_delete_actions(
     # UPDATE
     if trig == "confirm-edit-camera-modal-btn" and triggered_value:
         if not camera_code:
-            return str(time.time()), dash.no_update, dash.no_update, dash.no_update
+            return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
         payload = {}
         if name not in (None, "", " "):
@@ -1720,20 +1753,36 @@ def cameras_update_delete_actions(
                 ok = False
 
             if ok:
-                return str(time.time()), "modal-overlay", "Success", f"Camera {camera_code} updated successfully."
-            return str(time.time()), "modal-overlay", "Error", f"Failed to update camera {camera_code}."
+                return (
+                    str(time.time()),
+                    "modal-overlay swal-overlay swal--success",
+                    f"Camera {camera_code} updated successfully.",
+                    "success",
+                    False,
+                    0,
+                )
+            return (
+                str(time.time()),
+                "modal-overlay swal-overlay swal--error",
+                f"Failed to update camera {camera_code}.",
+                "error",
+                True,
+                0,
+            )
 
-        return str(time.time()), dash.no_update, dash.no_update, dash.no_update
+        return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-    return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
 
 # ---------- CREATE CAMERA ----------
 @app.callback(
     Output("cameras-action-done", "children"),
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
-    Output("cameras-feedback-title", "children", allow_duplicate=True),
     Output("cameras-feedback-message", "children", allow_duplicate=True),
+    Output("cameras-feedback-status", "data", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "disabled", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "n_intervals", allow_duplicate=True),
     Input("confirm-add-camera-modal-btn", "n_clicks"),
     State("add-camera-code", "value"),
     State("add-camera-name", "value"),
@@ -1745,10 +1794,10 @@ def cameras_update_delete_actions(
 )
 def create_camera(n, code, name, route_id, source_type, source_url, is_active):
     if not n:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
     if not code or not name or not route_id or not source_type or not source_url:
-        return str(time.time()), dash.no_update, dash.no_update, dash.no_update
+        return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
     payload = {
         "camera_code": code,
@@ -1768,14 +1817,28 @@ def create_camera(n, code, name, route_id, source_type, source_url, is_active):
         ok = False
 
     if ok:
-        return str(time.time()), "modal-overlay", "Success", f"Camera {code} created successfully."
-    return str(time.time()), "modal-overlay", "Error", f"Failed to create camera {code}."
+        return (
+            str(time.time()),
+            "modal-overlay swal-overlay swal--success",
+            f"Camera {code} created successfully.",
+            "success",
+            False,
+            0,
+        )
+    return (
+        str(time.time()),
+        "modal-overlay swal-overlay swal--error",
+        f"Failed to create camera {code}.",
+        "error",
+        True,
+        0,
+    )
 
 
 # ---------- CONFIRM DELETE CAMERA (custom modal) ----------
 @app.callback(
     Output("confirm-delete-camera-modal", "className"),
-    Output("confirm-delete-camera-message", "children"),
+    Output("confirm-delete-camera-subtitle", "children"),
     Output("pending-delete-camera-code", "data"),
     Input({"type": "delete-camera-btn", "index": ALL}, "n_clicks"),
     prevent_initial_call=True,
@@ -1786,7 +1849,11 @@ def prompt_delete_camera(delete_clicks):
 
     if isinstance(trig, dict) and trig.get("type") == "delete-camera-btn" and triggered_value:
         camera_code = trig.get("index")
-        return "modal-overlay", f"Are you sure you want to delete camera {camera_code}?", camera_code
+        return (
+            "modal-overlay swal-overlay",
+            f"You won't be able to revert this! (Camera: {camera_code})",
+            camera_code,
+        )
 
     return dash.no_update, dash.no_update, dash.no_update
 
@@ -1794,14 +1861,13 @@ def prompt_delete_camera(delete_clicks):
 @app.callback(
     Output("confirm-delete-camera-modal", "className", allow_duplicate=True),
     Output("pending-delete-camera-code", "data", allow_duplicate=True),
-    Input("close-confirm-delete-camera-modal-btn", "n_clicks"),
     Input("cancel-delete-camera-modal-btn", "n_clicks"),
     prevent_initial_call=True,
 )
-def close_delete_camera_modal(close_n, cancel_n):
-    if not (close_n or cancel_n):
+def close_delete_camera_modal(cancel_n):
+    if not cancel_n:
         return dash.no_update, dash.no_update
-    return "modal-overlay hidden", None
+    return "modal-overlay hidden swal-overlay", None
 
 
 @app.callback(
@@ -1809,8 +1875,10 @@ def close_delete_camera_modal(close_n, cancel_n):
     Output("confirm-delete-camera-modal", "className", allow_duplicate=True),
     Output("pending-delete-camera-code", "data", allow_duplicate=True),
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
-    Output("cameras-feedback-title", "children", allow_duplicate=True),
     Output("cameras-feedback-message", "children", allow_duplicate=True),
+    Output("cameras-feedback-status", "data", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "disabled", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "n_intervals", allow_duplicate=True),
     Input("confirm-delete-camera-modal-btn", "n_clicks"),
     State("pending-delete-camera-code", "data"),
     prevent_initial_call=True,
@@ -1818,6 +1886,8 @@ def close_delete_camera_modal(close_n, cancel_n):
 def confirm_delete_camera(n, pending_camera_code):
     if not n or not pending_camera_code:
         return (
+            dash.no_update,
+            dash.no_update,
             dash.no_update,
             dash.no_update,
             dash.no_update,
@@ -1837,32 +1907,58 @@ def confirm_delete_camera(n, pending_camera_code):
     if ok:
         return (
             str(time.time()),
-            "modal-overlay hidden",
+            "modal-overlay hidden swal-overlay",
             None,
-            "modal-overlay",
-            "Success",
+            "modal-overlay swal-overlay swal--success",
             f"Camera {pending_camera_code} deleted successfully.",
+            "success",
+            False,
+            0,
         )
     return (
         str(time.time()),
-        "modal-overlay hidden",
+        "modal-overlay hidden swal-overlay",
         None,
-        "modal-overlay",
-        "Error",
+        "modal-overlay swal-overlay swal--error",
         f"Failed to delete camera {pending_camera_code}.",
+        "error",
+        True,
+        0,
     )
 
 
 @app.callback(
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
-    Input("close-cameras-feedback-modal-btn", "n_clicks"),
+    Output("cameras-feedback-status", "data", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "disabled", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "n_intervals", allow_duplicate=True),
     Input("ok-cameras-feedback-modal-btn", "n_clicks"),
     prevent_initial_call=True,
 )
-def close_cameras_feedback_modal(close_n, ok_n):
-    if not (close_n or ok_n):
-        return dash.no_update
-    return "modal-overlay hidden"
+def close_cameras_feedback_modal(ok_n):
+    if not ok_n:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    return "modal-overlay hidden swal-overlay", None, True, 0
+
+
+@app.callback(
+    Output("cameras-feedback-modal", "className", allow_duplicate=True),
+    Output("cameras-feedback-status", "data", allow_duplicate=True),
+    Output("cameras-feedback-autoclose", "disabled", allow_duplicate=True),
+    Input("cameras-feedback-autoclose", "n_intervals"),
+    State("cameras-feedback-modal", "className"),
+    State("cameras-feedback-status", "data"),
+    prevent_initial_call=True,
+)
+def autoclose_cameras_feedback(n, modal_class, status):
+    if not n:
+        return dash.no_update, dash.no_update, dash.no_update
+
+    is_open = modal_class and ("hidden" not in modal_class)
+    if is_open and status == "success":
+        return "modal-overlay hidden swal-overlay", None, True
+
+    return dash.no_update, dash.no_update, dash.no_update
 
 
 # ---------- START/STOP LIVE (RabbitMQ commands) ----------
