@@ -5,19 +5,25 @@ from typing import List, Tuple
 from ..models import TrafficMetric, VehicleDetection
 
 
-def compute_congestion_level(vehicle_count: int) -> Tuple[str, float]:
+def compute_congestion_level(vehicle_count: int, occupancy_ratio: float = 0.0) -> Tuple[str, float]:
     """
-    transforme un count brut en niveau de congestion + score.
-    À ajuster selon ta logique métier.
+    congestion = combinaison count + densité (occupation bbox).
+    occupancy_ratio: 0..1 (ex: 0.18 = 18% de l'image couverte par des véhicules)
     """
-    if vehicle_count < 20:
-        return "low", 0.2
-    elif vehicle_count < 60:
-        return "medium", 0.5
-    elif vehicle_count < 120:
-        return "high", 0.8
+    # normalisations simples (à ajuster selon tes caméras)
+    count_score = min(vehicle_count / 30.0, 1.0)          # 30 véhicules = score 1.0
+    occ_score = min(occupancy_ratio / 0.22, 1.0)         # 22% d'occupation = score 1.0
+
+    score = 0.55 * count_score + 0.45 * occ_score        # mélange
+
+    if score < 0.25:
+        return "low", score
+    elif score < 0.50:
+        return "medium", score
+    elif score < 0.75:
+        return "high", score
     else:
-        return "critical", 1.0
+        return "critical", score
 
 
 def build_metric_and_detections(
@@ -26,21 +32,18 @@ def build_metric_and_detections(
     timestamp: datetime,
     detections: List[dict],
     processing_time: float,
+    occupancy_ratio: float = 0.0,
 ) -> Tuple[TrafficMetric, List[VehicleDetection]]:
-    """
-    À partir des detections YOLO, construit :
-      - un objet TrafficMetric (SQLAlchemy, NON commit)
-      - une liste de VehicleDetection (SQLAlchemy, NON commit)
-    """
+
     vehicle_count = len(detections)
-    congestion_level, congestion_score = compute_congestion_level(vehicle_count)
+    congestion_level, congestion_score = compute_congestion_level(vehicle_count, occupancy_ratio)
 
     metric = TrafficMetric(
         route_id=route_id,
         timestamp=timestamp,
         camera_id=camera_id,
         vehicle_count=vehicle_count,
-        avg_speed=0.0,  # TODO plus tard : calcul via tracking / frame rate
+        avg_speed=0.0,
         congestion_level=congestion_level,
         congestion_score=congestion_score,
         processing_time=processing_time,
@@ -59,7 +62,7 @@ def build_metric_and_detections(
             bbox_y1=y1,
             bbox_x2=x2,
             bbox_y2=y2,
-            track_id=None,  # plus tard : ID de tracking
+            track_id=None,
             created_at=timestamp,
         )
         vd_list.append(vd)

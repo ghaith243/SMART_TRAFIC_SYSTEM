@@ -62,11 +62,9 @@ services:
       - "8000:8000"
     volumes:
       - ./backend/static/videos:/app/backend/static/videos
-
     command: >
       sh -c "python -m backend.init_db &&
              uvicorn backend.main:app --host 0.0.0.0 --port 8000"
-
     healthcheck:
       test:
         [
@@ -102,11 +100,37 @@ services:
       RABBITMQ_USER: guest
       RABBITMQ_PASSWORD: guest
       VIDEO_BASE_PATH: /app/backend/static/videos
-      YOLO_CONFIG_DIR: /tmp/Ultralytics
+
+      # ✅ Ultralytics config + cache persistants
+      YOLO_CONFIG_DIR: /app/models/Ultralytics
+      TORCH_HOME: /app/models/torch
+      HF_HOME: /app/models/hf
+
+      # (optionnel) si tu veux fixer un chemin modèle dans ton code
+      # YOLO_MODEL_PATH: /app/models/yolov8s.pt
     volumes:
       - ./backend/static/videos:/app/backend/static/videos
 
+      # ✅ volume persistant pour modèles/caches YOLO
+      - yolo_models:/app/models
     command: ["python", "-m", "backend.workers.camera_worker"]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: smart_frontend
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      # adapte selon ton code Dash si tu lis une variable
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "8050:8050"
+    command: ["python", "app.py"]
 
 volumes:
   ts_data:
+  yolo_models:

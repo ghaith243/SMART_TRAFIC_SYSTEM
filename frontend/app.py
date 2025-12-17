@@ -120,8 +120,9 @@ def build_sidebar():
                                 href="/admin/routes",
                                 children=[
                                     html.Img(
-                                        src=app.get_asset_url("icons/routes.svg"),
-                                        className="menu-icon",
+                                        id="ico-routes",
+                                        src=app.get_asset_url("icons/route.svg"),
+                                        className="nav-ico",
                                         alt="Routes icon",
                                     ),
                                     html.Span("Routes", className="menu-label"),
@@ -136,8 +137,9 @@ def build_sidebar():
                                 href="/admin/cameras",
                                 children=[
                                     html.Img(
+                                        id="ico-cameras",
                                         src=app.get_asset_url("icons/camera.svg"),
-                                        className="menu-icon",
+                                        className="nav-ico",
                                         alt="Cameras icon",
                                     ),
                                     html.Span("Cameras", className="menu-label"),

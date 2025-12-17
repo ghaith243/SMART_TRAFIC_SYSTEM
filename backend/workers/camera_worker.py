@@ -1,6 +1,8 @@
 # backend/workers/camera_worker.py
 import threading
 import time
+from collections import deque
+import numpy as np
 from datetime import datetime
 from typing import Dict
 from pathlib import Path
@@ -18,8 +20,27 @@ from ..services.redis_camera_service import store_latest_frame, store_latest_ann
 LIVE_CAMERAS = set()
 CAPTURES: Dict[str, cv2.VideoCapture] = {}
 
-DETECTOR = YoloVehicleDetector(model_path="yolov8n.pt")
+# Lissage (stabilité de congestion)
+SMOOTH_WINDOW = 10
+HISTORY = {}  # camera_code -> deque[(count, occ)]
+
+# ROI route (OPTIONNEL si tu veux le définir à la main par caméra)
+# Sinon fallback automatique (bas de l’image)
+ROAD_ROIS = {
+    # "CAM001": [(x1,y1),(x2,y2),(x3,y3),(x4,y4)],
+}
+ROAD_MASK_CACHE = {}  # (camera_code, h, w) -> mask
+
+DETECTOR = YoloVehicleDetector(
+    model_path="yolov8n.pt",
+    conf=0.25,
+    imgsz=960,
+    min_box_area=900
+)
 LOCK = threading.Lock()
+# Lissage de l'occupation (par caméra)
+OCC_EMA: Dict[str, float] = {}
+OCC_ALPHA = 0.25  # 0.2-0.3 = stable (plus petit = plus lisse)
 
 
 def _resolve_source(source_type: str, source_url: str) -> str:
@@ -113,6 +134,60 @@ def load_active_cameras_into_live():
         for (code,) in rows:
             LIVE_CAMERAS.add(code)
 
+def get_road_mask(camera_code: str, frame) -> "np.ndarray":
+    h, w = frame.shape[:2]
+    key = (camera_code, h, w)
+    if key in ROAD_MASK_CACHE:
+        return ROAD_MASK_CACHE[key]
+
+    mask = np.zeros((h, w), dtype=np.uint8)
+
+    # 1) ROI manuel si défini
+    if camera_code in ROAD_ROIS and ROAD_ROIS[camera_code]:
+        pts = np.array([ROAD_ROIS[camera_code]], dtype=np.int32)
+        cv2.fillPoly(mask, pts, 255)
+    else:
+        # 2) Fallback automatique: bas de l’image (souvent la route)
+        y0 = int(h * 0.45)
+        cv2.rectangle(mask, (0, y0), (w - 1, h - 1), 255, -1)
+
+    ROAD_MASK_CACHE[key] = mask
+    return mask
+
+
+def filter_detections_to_road(detections, road_mask):
+    # Garde seulement les detections dont le centre est dans la route
+    h, w = road_mask.shape[:2]
+    kept = []
+    for det in detections:
+        x1, y1, x2, y2 = det["bbox"]
+        cx = int((x1 + x2) / 2)
+        cy = int((y1 + y2) / 2)
+        if 0 <= cx < w and 0 <= cy < h and road_mask[cy, cx] > 0:
+            kept.append(det)
+    return kept
+
+
+def occupancy_ratio_on_road(frame, detections, road_mask) -> float:
+    # Occ = surface unique des bbox ∩ route / surface route
+    road_area = float((road_mask > 0).sum())
+    if road_area <= 0:
+        return 0.0
+
+    occ_mask = np.zeros_like(road_mask, dtype=np.uint8)
+
+    for det in detections:
+        x1, y1, x2, y2 = det["bbox"]
+        x1 = max(0, x1); y1 = max(0, y1)
+        x2 = min(road_mask.shape[1] - 1, x2)
+        y2 = min(road_mask.shape[0] - 1, y2)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        cv2.rectangle(occ_mask, (x1, y1), (x2, y2), 255, -1)
+
+    occ_on_road = cv2.bitwise_and(occ_mask, road_mask)
+    occ_area = float((occ_on_road > 0).sum())
+    return min(occ_area / road_area, 1.0)
 
 def process_camera_once(camera_code: str):
     cap = open_capture_for_camera(camera_code)
@@ -128,9 +203,23 @@ def process_camera_once(camera_code: str):
 
     start_t = time.time()
 
+    road_mask = get_road_mask(camera_code, frame)
+
     detections = DETECTOR.detect_vehicles(frame)
-    vehicle_count = len(detections)
-    congestion_level, _ = compute_congestion_level(vehicle_count)
+    detections = filter_detections_to_road(detections, road_mask)
+
+    occ = occupancy_ratio_on_road(frame, detections, road_mask)
+
+    # Lissage: évite low/medium qui saute
+    hist = HISTORY.setdefault(camera_code, deque(maxlen=SMOOTH_WINDOW))
+    hist.append((len(detections), occ))
+
+    avg_count = sum(c for c, _ in hist) / len(hist)
+    avg_occ = sum(o for _, o in hist) / len(hist)
+
+    congestion_level, _ = compute_congestion_level(int(round(avg_count)), avg_occ)
+    vehicle_count = len(detections)  # pour affichage des bbox réelles
+
 
     annotated = draw_detections(frame, detections, vehicle_count, congestion_level)
 
@@ -159,6 +248,7 @@ def process_camera_once(camera_code: str):
             timestamp=timestamp,
             detections=detections,
             processing_time=processing_time,
+            occupancy_ratio=avg_occ,
         )
         db.add(metric)
         for vd in vd_list:
@@ -207,6 +297,18 @@ def metrics_loop():
                 print(f"[WORKER] Error {camera_code}: {e}")
 
         time.sleep(0.2)
+
+def occupancy_ratio_from_detections(frame, detections) -> float:
+    h, w = frame.shape[:2]
+    if h == 0 or w == 0:
+        return 0.0
+    total = 0
+    for det in detections:
+        x1, y1, x2, y2 = det["bbox"]
+        bw = max(0, x2 - x1)
+        bh = max(0, y2 - y1)
+        total += bw * bh
+    return total / float(w * h)
 
 
 def main():

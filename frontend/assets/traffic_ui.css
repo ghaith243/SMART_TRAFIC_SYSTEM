@@ -1518,3 +1518,9 @@ input:checked+.toggle-slider:before {
   object-fit: cover;
   display: block;
 }
+.nav-ico{
+  margin-right:10px;
+  color:#6c757d;        
+  vertical-align:middle;
+}
+
