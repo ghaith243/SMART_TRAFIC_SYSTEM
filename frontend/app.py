@@ -1,19 +1,29 @@
 import math
 import time
 import requests
+import os
 
 import dash
 from dash import html, dcc, ctx
 from dash.dependencies import Input, Output, State, ALL
+from flask import redirect
 
 # ---------- CONFIG ----------
-API_BASE_URL = "http://127.0.0.1:8000"  # ⬅️ adapte si besoin
-PAGE_SIZE = 5  # nb de routes par page
+API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+PAGE_SIZE = 5
 
 app = dash.Dash(
     __name__,
     suppress_callback_exceptions=True,
+    url_base_pathname="/admin/",
 )
+
+server = app.server
+
+
+@server.route("/")
+def _root_redirect():
+    return redirect("/admin/routes")
 
 
 # ---------- TOP NAVBAR ----------
@@ -83,12 +93,6 @@ def build_top_navbar():
 
 # ---------- SIDEBAR + TOGGLE ----------
 def build_sidebar():
-    menu_items = [
-        {"label": "Dashboard", "icon": "icons/dashboard.svg"},
-        {"label": "Cameras", "icon": "icons/camera.svg"},
-        {"label": "Routes", "icon": "icons/routes.svg"},
-    ]
-
     return html.Div(
         className="sidebar-wrapper",
         children=[
@@ -97,33 +101,49 @@ def build_sidebar():
                 className="sidebar-toggle",
                 children=html.Img(
                     id="sidebar-toggle-icon",
-                    src=app.get_asset_url("icons/Close.svg"),  # ouvert par défaut
+                    src=app.get_asset_url("icons/Close.svg"),
                     className="toggle-icon",
                     alt="Menu toggle",
                 ),
             ),
             html.Nav(
                 id="side-nav",
-                className="side-nav active",  # active par défaut
+                className="side-nav active",
                 children=html.Ul(
                     className="menu-list",
                     children=[
                         html.Li(
                             className="menu-item",
-                            children=html.A(
-                                className="menu-link active" if i == 0 else "menu-link",
-                                href="#",
+                            children=dcc.Link(
+                                id="nav-routes",
+                                className="menu-link",
+                                href="/admin/routes",
                                 children=[
                                     html.Img(
-                                        src=app.get_asset_url(item["icon"]),
+                                        src=app.get_asset_url("icons/routes.svg"),
                                         className="menu-icon",
-                                        alt=f"{item['label']} icon",
+                                        alt="Routes icon",
                                     ),
-                                    html.Span(item["label"], className="menu-label"),
+                                    html.Span("Routes", className="menu-label"),
                                 ],
                             ),
-                        )
-                        for i, item in enumerate(menu_items)
+                        ),
+                        html.Li(
+                            className="menu-item",
+                            children=dcc.Link(
+                                id="nav-cameras",
+                                className="menu-link",
+                                href="/admin/cameras",
+                                children=[
+                                    html.Img(
+                                        src=app.get_asset_url("icons/camera.svg"),
+                                        className="menu-icon",
+                                        alt="Cameras icon",
+                                    ),
+                                    html.Span("Cameras", className="menu-label"),
+                                ],
+                            ),
+                        ),
                     ],
                 ),
             ),
@@ -139,25 +159,268 @@ def build_cameras_page():
             html.Div(
                 className="card",
                 children=[
+                    html.Div(className="header", children=[html.H1("Cameras", className="title")]),
+                    dcc.Interval(id="cameras-interval", interval=2 * 1000, n_intervals=0),
+
                     html.Div(
-                        className="header",
-                        children=[html.H1("Cameras", className="title")],
-                    ),
-                    # rafraîchit les infos cameras toutes les 2 secondes
-                    dcc.Interval(
-                        id="cameras-interval",
-                        interval=2 * 1000,
-                        n_intervals=0,
-                    ),
-                    html.Div(
-                        id="cameras-list",
-                        className="camera-list",
-                        children=[html.P("Loading cameras...")],
+                        className="camera-grid",
+                        children=[
+                            html.Div(id="cameras-tiles", className="camera-grid-inner"),
+                            # ✅ le + tile est statique ici
+                            html.Div(
+                                className="camera-tile add-tile",
+                                children=[
+                                    html.Button("+", id="open-add-camera-modal-btn", className="add-circle-btn", type="button"),
+                                    html.Div("Add camera", className="add-tile-label"),
+                                ],
+                            ),
+                        ],
                     ),
                 ],
             )
         ],
     )
+
+
+def build_add_camera_modal():
+    return html.Div(
+        id="add-camera-modal",
+        className="modal-overlay hidden",
+        children=[
+            html.Div(
+                className="modal",
+                children=[
+                    html.Div(
+                        className="modal-header",
+                        children=[
+                            html.H2("Add New Camera", className="modal-title"),
+                            html.Button(
+                                "×",
+                                id="close-add-camera-modal-btn",
+                                className="close-btn",
+                                type="button",
+                            ),
+                        ],
+                    ),
+
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-camera-code", type="text", placeholder=" "),
+                            html.Label("Camera Code (ex: cam1)", htmlFor="add-camera-code"),
+                        ],
+                    ),
+
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-camera-name", type="text", placeholder=" "),
+                            html.Label("Camera Name", htmlFor="add-camera-name"),
+                        ],
+                    ),
+
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-camera-route-id", type="text", placeholder=" "),
+                            html.Label("Route ID (ex: R1)", htmlFor="add-camera-route-id"),
+                        ],
+                    ),
+
+                    html.Div(
+                        className="form-group form-group-select",
+                        children=[
+                            dcc.Dropdown(
+                                id="add-camera-source-type",
+                                className="form-dd",
+                                options=[
+                                    {"label": "local", "value": "local"},
+                                    {"label": "rtsp",  "value": "rtsp"},
+                                    {"label": "http",  "value": "http"},
+                                ],
+                                placeholder=" ",
+                                value=None,
+                                clearable=False,
+                                searchable=False,
+                            ),
+                            html.Label("Source Type", htmlFor="add-camera-source-type"),
+                        ],
+                    ),
+
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-camera-source-url", type="text", placeholder=" "),
+                            html.Label("Source URL (ex: cam1_day.mp4)", htmlFor="add-camera-source-url"),
+                        ],
+                    ),
+
+                    html.Div(
+                        className="form-group form-group-select",
+                        children=[
+                            dcc.Dropdown(
+                                id="add-camera-active",
+                                className="form-dd",
+                                options=[
+                                    {"label": "Active", "value": True},
+                                    {"label": "Inactive", "value": False},
+                                ],
+                                placeholder=" ",
+                                value=None,
+                                clearable=False,
+                                searchable=False,
+                            ),
+                            html.Label("Active", htmlFor="add-camera-active"),
+                        ],
+                    ),
+
+                    html.Div(
+                        className="form-footer",
+                        children=[
+                            html.Button(
+                                "Add Camera",
+                                id="confirm-add-camera-modal-btn",
+                                className="btn-btn btn-btn-primary",
+                                type="button",
+                            ),
+                            html.Button(
+                                "Cancel",
+                                id="cancel-add-camera-modal-btn",
+                                className="btn-btn btn-btn-secondary",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        ],
+    )
+
+# ---------- CALLBACK CAMERAS : rafraîchir les tiles (SANS le +) ----------
+@app.callback(
+    Output("cameras-tiles", "children"),
+    Input("cameras-interval", "n_intervals"),
+    Input("cameras-action-done", "children"),
+)
+def update_cameras_list(n_intervals, action_done):
+    try:
+        resp = requests.get(f"{API_BASE_URL}/cameras/")
+        resp.raise_for_status()
+        cameras = resp.json()
+    except Exception as e:
+        return [
+            html.P(
+                f"Error loading cameras from backend: {e}",
+                style={"color": "red"},
+            )
+        ]
+
+    tiles = []
+
+    for cam in cameras or []:
+        camera_code = cam.get("camera_code")
+        if not camera_code:
+            continue
+
+        # ✅ STREAM YOLO ANNOTÉ (MJPEG)
+        annotated_src = f"{API_BASE_URL}/cameras/{camera_code}/annotated-stream"
+
+        # Infos redis (latest frame json)
+        frame_info = None
+        try:
+            fr = requests.get(
+                f"{API_BASE_URL}/cameras/{camera_code}/latest-frame",
+                timeout=0.6,
+            )
+            if fr.status_code == 200:
+                frame_info = fr.json()
+        except Exception:
+            frame_info = None
+
+        # data shown on hover
+        congestion = cam.get("congestion_level", "N/A")
+        vcount = cam.get("vehicle_count", "N/A")
+        speed = cam.get("avg_speed_kmh", "N/A")
+        route_id = cam.get("route_id", "")
+
+        ts = frame_info.get("timestamp") if frame_info else None
+        fps = frame_info.get("fps") if frame_info else None
+        online = frame_info.get("is_online") if frame_info else None
+
+        tiles.append(
+            html.Div(
+                className="camera-tile",
+                children=[
+                    # ✅ IMPORTANT: MJPEG => html.Img (pas html.Video)
+                    html.Img(
+                        className="camera-video",
+                        src=annotated_src,
+                        alt=f"{camera_code} stream",
+                    ),
+
+                    # overlay hover
+                    html.Div(
+                        className="camera-overlay",
+                        children=[
+                            html.Div(
+                                className="overlay-top",
+                                children=[
+                                    html.Div(
+                                        className="overlay-title-wrap",
+                                        children=[
+                                            html.Div(
+                                                cam.get("name", camera_code),
+                                                className="overlay-title",
+                                            ),
+                                            html.Div(
+                                                f"Code: {camera_code}",
+                                                className="overlay-subtitle",
+                                            ),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="overlay-live",
+                                        children=[
+                                            html.Span(className="live-dot"),
+                                            html.Span("LIVE", className="live-text"),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                            html.Div(
+                                className="overlay-body",
+                                children=[
+                                    html.Div(f"Route: {route_id}", className="overlay-line"),
+                                    html.Div(f"Congestion: {congestion}", className="overlay-line"),
+                                    html.Div(f"Vehicles (frame): {vcount}", className="overlay-line"),
+                                    html.Div(f"Avg speed: {speed} km/h", className="overlay-line"),
+                                    html.Div(f"Last frame: {ts or 'N/A'}", className="overlay-line"),
+                                    html.Div(f"FPS: {fps or 'N/A'}", className="overlay-line"),
+                                    html.Div(
+                                        f"Online: {online if online is not None else 'N/A'}",
+                                        className="overlay-line",
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        )
+
+    return tiles
+
+
+@app.callback(
+    Output("cameras-interval", "disabled"),
+    Input("url", "pathname"),
+    Input("add-camera-modal", "className"),
+)
+def control_cameras_interval(pathname, modal_class):
+    on_cameras = pathname == "/admin/cameras"
+    modal_open = modal_class and ("hidden" not in modal_class)
+    return (not on_cameras) or modal_open
+
 
 
 # ---------- ROUTES PAGE (table + modals + pagination) ----------
@@ -168,7 +431,6 @@ def build_routes_page():
             html.Div(
                 className="card",
                 children=[
-                    # ---------- HEADER ----------
                     html.Div(
                         className="header",
                         children=[
@@ -176,7 +438,6 @@ def build_routes_page():
                             html.Div(
                                 className="btn-right",
                                 children=[
-                                    # Search
                                     html.Div(
                                         className="autocomplete-container",
                                         children=[
@@ -193,7 +454,6 @@ def build_routes_page():
                                             ),
                                         ],
                                     ),
-                                    # Add Route button
                                     html.Button(
                                         id="open-add-route-modal-btn",
                                         className="add-btn",
@@ -204,13 +464,8 @@ def build_routes_page():
                                                     "paddingTop": "3%",
                                                 },
                                                 children=html.Img(
-                                                    src=app.get_asset_url(
-                                                        "icons/add-user.svg"
-                                                    ),
-                                                    style={
-                                                        "width": "24px",
-                                                        "height": "24px",
-                                                    },
+                                                    src=app.get_asset_url("icons/add-user.svg"),
+                                                    style={"width": "24px", "height": "24px"},
                                                     alt="Add route",
                                                 ),
                                             ),
@@ -221,7 +476,6 @@ def build_routes_page():
                             ),
                         ],
                     ),
-                    # ---------- TABLE ----------
                     html.Div(
                         className="table-container",
                         children=[
@@ -241,15 +495,11 @@ def build_routes_page():
                                             ]
                                         )
                                     ),
-                                    html.Tbody(
-                                        id="routes-table-body",
-                                        children=[],
-                                    ),
+                                    html.Tbody(id="routes-table-body", children=[]),
                                 ],
                             )
                         ],
                     ),
-                    # ---------- PAGINATION ----------
                     html.Div(
                         id="routes-pagination-wrapper",
                         className="d-flex justify-content-center mt-4",
@@ -280,90 +530,46 @@ def build_routes_page():
                             ),
                             html.Form(
                                 children=[
-                                    # ID
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="add-route-id",
-                                                type="text",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Route ID (ex: R1)",
-                                                htmlFor="add-route-id",
-                                            ),
+                                            dcc.Input(id="add-route-id", type="text", placeholder=" "),
+                                            html.Label("Route ID (ex: R1)", htmlFor="add-route-id"),
                                         ],
                                     ),
-                                    # Name
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="add-route-name",
-                                                type="text",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Name", htmlFor="add-route-name"),
+                                            dcc.Input(id="add-route-name", type="text", placeholder=" "),
+                                            html.Label("Name", htmlFor="add-route-name"),
                                         ],
                                     ),
-                                    # Length
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="add-route-length",
-                                                type="number",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Length (km)",
-                                                htmlFor="add-route-length",
-                                            ),
+                                            dcc.Input(id="add-route-length", type="number", placeholder=" "),
+                                            html.Label("Length (km)", htmlFor="add-route-length"),
                                         ],
                                     ),
-                                    # Lanes
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="add-route-lanes",
-                                                type="number",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Lanes", htmlFor="add-route-lanes"),
+                                            dcc.Input(id="add-route-lanes", type="number", placeholder=" "),
+                                            html.Label("Lanes", htmlFor="add-route-lanes"),
                                         ],
                                     ),
-                                    # Priority
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="add-route-priority",
-                                                type="number",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Priority",
-                                                htmlFor="add-route-priority",
-                                            ),
+                                            dcc.Input(id="add-route-priority", type="number", placeholder=" "),
+                                            html.Label("Priority", htmlFor="add-route-priority"),
                                         ],
                                     ),
-                                    # Description
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="add-route-description",
-                                                type="text",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Description",
-                                                htmlFor="add-route-description",
-                                            ),
+                                            dcc.Input(id="add-route-description", type="text", placeholder=" "),
+                                            html.Label("Description", htmlFor="add-route-description"),
                                         ],
                                     ),
                                     html.Div(
@@ -412,7 +618,6 @@ def build_routes_page():
                             ),
                             html.Form(
                                 children=[
-                                    # ID (read-only)
                                     html.Div(
                                         className="form-group",
                                         children=[
@@ -422,80 +627,42 @@ def build_routes_page():
                                                 placeholder=" ",
                                                 readOnly=True,
                                             ),
-                                            html.Label(
-                                                "Route ID", htmlFor="edit-route-id"
-                                            ),
+                                            html.Label("Route ID", htmlFor="edit-route-id"),
                                         ],
                                     ),
-                                    # Name
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="edit-route-name",
-                                                type="text",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Name", htmlFor="edit-route-name"),
+                                            dcc.Input(id="edit-route-name", type="text", placeholder=" "),
+                                            html.Label("Name", htmlFor="edit-route-name"),
                                         ],
                                     ),
-                                    # Length
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="edit-route-length",
-                                                type="number",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Length (km)",
-                                                htmlFor="edit-route-length",
-                                            ),
+                                            dcc.Input(id="edit-route-length", type="number", placeholder=" "),
+                                            html.Label("Length (km)", htmlFor="edit-route-length"),
                                         ],
                                     ),
-                                    # Lanes
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="edit-route-lanes",
-                                                type="number",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Lanes", htmlFor="edit-route-lanes"),
+                                            dcc.Input(id="edit-route-lanes", type="number", placeholder=" "),
+                                            html.Label("Lanes", htmlFor="edit-route-lanes"),
                                         ],
                                     ),
-                                    # Priority
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="edit-route-priority",
-                                                type="number",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Priority",
-                                                htmlFor="edit-route-priority",
-                                            ),
+                                            dcc.Input(id="edit-route-priority", type="number", placeholder=" "),
+                                            html.Label("Priority", htmlFor="edit-route-priority"),
                                         ],
                                     ),
-                                    # Description
                                     html.Div(
                                         className="form-group",
                                         children=[
-                                            dcc.Input(
-                                                id="edit-route-description",
-                                                type="text",
-                                                placeholder=" ",
-                                            ),
-                                            html.Label(
-                                                "Description",
-                                                htmlFor="edit-route-description",
-                                            ),
+                                            dcc.Input(id="edit-route-description", type="text", placeholder=" "),
+                                            html.Label("Description", htmlFor="edit-route-description"),
                                         ],
                                     ),
                                     html.Div(
@@ -529,8 +696,12 @@ def build_routes_page():
 app.layout = html.Div(
     className="app-root",
     children=[
+        dcc.Location(id="url", refresh=False),
+
         dcc.Store(id="current-page", data=1),
         html.Div(id="routes-action-done", style={"display": "none"}),
+        html.Div(id="cameras-action-done", style={"display": "none"}),
+
         build_top_navbar(),
         html.Div(
             id="app-shell",
@@ -541,13 +712,15 @@ app.layout = html.Div(
                     id="app-content",
                     className="app-content",
                     children=[
-                        build_routes_page(),
-                        html.Hr(),
-                        build_cameras_page(),  # 🔥 section cameras
+                        html.Div(id="page-routes", children=build_routes_page()),
+                        html.Div(id="page-cameras", children=build_cameras_page(), style={"display": "none"}),
                     ],
                 ),
             ],
         ),
+
+        # ✅ modal au root (IMPORTANT)
+        build_add_camera_modal(),
     ],
 )
 
@@ -571,13 +744,40 @@ def toggle_sidebar(n_clicks):
     return sidebar_class, icon_src, shell_class
 
 
+# ---------- SWITCH PAGES (hide/show) ----------
+@app.callback(
+    Output("page-routes", "style"),
+    Output("page-cameras", "style"),
+    Input("url", "pathname"),
+)
+def switch_admin_pages(pathname):
+    if pathname == "/admin/cameras":
+        return {"display": "none"}, {"display": "block"}
+    return {"display": "block"}, {"display": "none"}
+
+
+# ---------- ACTIVE LINK ----------
+@app.callback(
+    Output("nav-routes", "className"),
+    Output("nav-cameras", "className"),
+    Input("url", "pathname"),
+)
+def set_active_link(pathname):
+    routes_active = pathname in ("/admin/routes", "/admin", "/admin/")
+    cameras_active = pathname == "/admin/cameras"
+
+    return (
+        "menu-link active" if routes_active else "menu-link",
+        "menu-link active" if cameras_active else "menu-link",
+    )
+
+
 # ---------- HELPERS ----------
 def compute_pages_to_show(total, current):
     if total <= 5:
         return list(range(1, total + 1))
 
     pages = [1]
-
     if current > 3:
         pages.append("...")
 
@@ -616,71 +816,6 @@ def safe_int(v):
     except (TypeError, ValueError):
         return None
 
-
-# ---------- CALLBACK CAMERAS : rafraîchir les cartes ----------
-@app.callback(
-    Output("cameras-list", "children"),
-    Input("cameras-interval", "n_intervals"),
-)
-def update_cameras_list(n_intervals):
-    try:
-        resp = requests.get(f"{API_BASE_URL}/cameras/")
-        resp.raise_for_status()
-        cameras = resp.json()
-    except Exception as e:
-        return [
-            html.P(
-                f"Error loading cameras from backend: {e}",
-                style={"color": "red"},
-            )
-        ]
-
-    if not cameras:
-        return [html.P("No cameras configured yet.")]
-
-    cards = []
-    for cam in cameras:
-        camera_code = cam.get("camera_code") or cam.get("name")
-        if not camera_code:
-            continue
-
-        # URL de stream (ton endpoint FastAPI)
-        video_src = f"{API_BASE_URL}/cameras/{camera_code}/stream"
-
-        cards.append(
-            html.Div(
-                className="camera-card",
-                children=[
-                    html.Video(
-                        src=video_src,
-                        controls=True,
-                        muted=True,
-                        autoPlay=True,
-                        width="400",
-                    ),
-                    html.Div(
-                        className="camera-info",
-                        children=[
-                            html.P(f"Name: {cam.get('name', '')}"),
-                            html.P(f"Code: {camera_code}"),
-                            html.P(f"Route: {cam.get('route_id', '')}"),
-                            html.P(f"Source type: {cam.get('source_type', '')}"),
-                            html.P(
-                                f"Congestion Level: {cam.get('congestion_level', 'N/A')}"
-                            ),
-                            html.P(
-                                f"Vehicle Count: {cam.get('vehicle_count', 'N/A')}"
-                            ),
-                            html.P(
-                                f"Avg Speed: {cam.get('avg_speed_kmh', 'N/A')} km/h"
-                            ),
-                        ],
-                    ),
-                ],
-            )
-        )
-
-    return cards
 
 
 # ---------- CALLBACK : TABLE + PAGINATION (Routes) ----------
@@ -754,11 +889,7 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
         table_rows = [
             html.Tr(
                 children=[
-                    html.Td(
-                        "No routes found",
-                        colSpan=7,
-                        style={"textAlign": "center"},
-                    ),
+                    html.Td("No routes found", colSpan=7, style={"textAlign": "center"}),
                 ]
             )
         ]
@@ -779,35 +910,23 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                                 className="actions",
                                 children=[
                                     html.Button(
-                                        id={
-                                            "type": "open-edit-route-modal-btn",
-                                            "index": r["id"],
-                                        },
+                                        id={"type": "open-edit-route-modal-btn", "index": r["id"]},
                                         className="btn-action btn-edit",
                                         title="Edit route",
                                         children=html.Img(
                                             src=app.get_asset_url("icons/edit.svg"),
                                             alt="Edit",
-                                            style={
-                                                "width": "16px",
-                                                "height": "16px",
-                                            },
+                                            style={"width": "16px", "height": "16px"},
                                         ),
                                     ),
                                     html.Button(
-                                        id={
-                                            "type": "delete-route-btn",
-                                            "index": r["id"],
-                                        },
+                                        id={"type": "delete-route-btn", "index": r["id"]},
                                         className="btn-action btn-delete",
                                         title="Delete route",
                                         children=html.Img(
                                             src=app.get_asset_url("icons/delete.svg"),
                                             alt="Delete",
-                                            style={
-                                                "width": "16px",
-                                                "height": "16px",
-                                            },
+                                            style={"width": "16px", "height": "16px"},
                                         ),
                                     ),
                                 ],
@@ -827,9 +946,7 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                     className="pagination",
                     children=[
                         html.Li(
-                            className="page-item disabled"
-                            if new_page == 1
-                            else "page-item",
+                            className="page-item disabled" if new_page == 1 else "page-item",
                             children=html.Button(
                                 "Previous",
                                 className="page-link",
@@ -858,9 +975,7 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                             for p in pages_to_show
                         ],
                         html.Li(
-                            className="page-item disabled"
-                            if new_page == total_pages
-                            else "page-item",
+                            className="page-item disabled" if new_page == total_pages else "page-item",
                             children=html.Button(
                                 "Next",
                                 className="page-link",
@@ -886,11 +1001,10 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
 )
 def toggle_add_route_modal(open_n, close_n, cancel_n, confirm_n):
     trig = ctx.triggered_id
-
-    if trig == "open-add-route-modal-btn":
+    if trig == "open-add-route-modal-btn" and open_n:
         return "modal-overlay"
-
     return "modal-overlay hidden"
+
 
 
 # ---------- CALLBACK : EDIT ROUTE MODAL OPEN/CLOSE + PREFILL ----------
@@ -982,11 +1096,7 @@ def routes_crud_actions(
         if not add_id or not add_name:
             return str(time.time())
 
-        payload = {
-            "id": add_id,
-            "name": add_name,
-            "priority": safe_int(add_priority) or 1,
-        }
+        payload = {"id": add_id, "name": add_name, "priority": safe_int(add_priority) or 1}
         length_val = safe_float(add_length)
         lanes_val = safe_int(add_lanes)
         if length_val is not None:
@@ -1047,6 +1157,86 @@ def routes_crud_actions(
 
     return dash.no_update
 
+# ---------- ADD CAMERA MODAL OPEN/CLOSE ----------
+@app.callback(
+    Output("add-camera-modal", "className"),
+    Input("open-add-camera-modal-btn", "n_clicks"),
+    Input("close-add-camera-modal-btn", "n_clicks"),
+    Input("cancel-add-camera-modal-btn", "n_clicks"),
+    Input("confirm-add-camera-modal-btn", "n_clicks"),
+    prevent_initial_call=True,
+)
+def toggle_add_camera_modal(open_n, close_n, cancel_n, confirm_n):
+    trig = ctx.triggered_id
+    if trig == "open-add-camera-modal-btn":
+        return "modal-overlay"
+    return "modal-overlay hidden"
+
+
+
+# ---------- CREATE CAMERA ----------
+@app.callback(
+    Output("cameras-action-done", "children"),
+    Input("confirm-add-camera-modal-btn", "n_clicks"),
+    State("add-camera-code", "value"),
+    State("add-camera-name", "value"),
+    State("add-camera-route-id", "value"),
+    State("add-camera-source-type", "value"),
+    State("add-camera-source-url", "value"),
+    State("add-camera-active", "value"),
+    prevent_initial_call=True,
+)
+def create_camera(n, code, name, route_id, source_type, source_url, is_active):
+    if not n:
+        return dash.no_update
+
+    if not code or not name or not route_id or not source_type or not source_url:
+        return str(time.time())
+
+    payload = {
+        "camera_code": code,
+        "name": name,
+        "route_id": route_id,
+        "source_type": source_type,
+        "source_url": source_url,
+        "is_active": True if is_active is None else bool(is_active),
+    }
+
+    try:
+        requests.post(f"{API_BASE_URL}/cameras/", json=payload, timeout=2)
+    except Exception as e:
+        print("Error creating camera:", e)
+
+    return str(time.time())
+
+
+# ---------- START/STOP LIVE (RabbitMQ commands) ----------
+@app.callback(
+    Output("cameras-action-done", "children", allow_duplicate=True),
+    Input({"type": "cam-start", "index": ALL}, "n_clicks"),
+    Input({"type": "cam-stop", "index": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def camera_live_controls(starts, stops):
+    trig = ctx.triggered_id
+    if not isinstance(trig, dict):
+        return dash.no_update
+
+    camera_code = trig.get("index")
+    if not camera_code:
+        return dash.no_update
+
+    try:
+        if trig.get("type") == "cam-start":
+            requests.post(f"{API_BASE_URL}/cameras/{camera_code}/start-live", timeout=1.2)
+        elif trig.get("type") == "cam-stop":
+            requests.post(f"{API_BASE_URL}/cameras/{camera_code}/stop-live", timeout=1.2)
+    except Exception as e:
+        print("Error sending live command:", e)
+
+    return str(time.time())
+
 
 if __name__ == "__main__":
-    app.run(debug=True, port=8050)
+    app.run(debug=True, host="0.0.0.0", port=8050)
+
