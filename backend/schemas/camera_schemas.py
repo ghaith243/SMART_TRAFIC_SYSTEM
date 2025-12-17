@@ -15,14 +15,12 @@ class CameraCreate(CameraBase):
     camera_code: str  # Code unique pour la caméra
 
 class CameraUpdate(BaseModel):
-    name: Optional[str]
-    route_id: Optional[str]
-    source_type: Optional[str]
-    source_url: Optional[str]
-    is_active: Optional[bool]
-
-from pydantic import BaseModel, ConfigDict
-from typing import Optional
+    # Tous les champs sont optionnels (update partiel depuis l'UI)
+    name: Optional[str] = None
+    route_id: Optional[str] = None
+    source_type: Optional[str] = None
+    source_url: Optional[str] = None
+    is_active: Optional[bool] = None
 
 class CameraResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)

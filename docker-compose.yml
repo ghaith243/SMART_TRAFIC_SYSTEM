@@ -61,11 +61,13 @@ services:
     ports:
       - "8000:8000"
     volumes:
+      # Dev: monter le code pour refléter les changements sans rebuild
+      - ./backend:/app/backend
       - ./backend/static/videos:/app/backend/static/videos
 
     command: >
       sh -c "python -m backend.init_db &&
-             uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+             uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload"
 
     healthcheck:
       test:
@@ -104,6 +106,8 @@ services:
       VIDEO_BASE_PATH: /app/backend/static/videos
       YOLO_CONFIG_DIR: /tmp/Ultralytics
     volumes:
+      # Dev: garder le worker synchronisé avec le code local
+      - ./backend:/app/backend
       - ./backend/static/videos:/app/backend/static/videos
 
     command: ["python", "-m", "backend.workers.camera_worker"]

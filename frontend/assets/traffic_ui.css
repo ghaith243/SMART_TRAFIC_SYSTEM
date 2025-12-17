@@ -1129,6 +1129,18 @@ input:checked+.toggle-slider:before {
   font-size: 13px;
 }
 
+.overlay-body .overlay-item{
+  background: rgba(255,255,255,.08);
+  border: 1px solid rgba(255,255,255,.10);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+/* On hover: show only route + status */
+.overlay-body .overlay-item:nth-child(n+3){
+  display: none;
+}
+
 .overlay-line{
   background: rgba(255,255,255,.08);
   border: 1px solid rgba(255,255,255,.10);
@@ -1166,6 +1178,11 @@ input:checked+.toggle-slider:before {
 .overlay-actions{
   display:flex;
   gap:10px;
+}
+
+.camera-overlay .overlay-body .actions{
+  width: 100%;
+  justify-content: flex-end;
 }
 
 .mini-btn{
