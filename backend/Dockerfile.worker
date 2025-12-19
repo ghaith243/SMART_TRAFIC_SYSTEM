@@ -1,29 +1,23 @@
+# Dockerfile.worker
 FROM python:3.12-slim
-
 WORKDIR /app
 
-# Dépendances système nécessaires (libGL pour éviter l’erreur + libglib souvent requis par OpenCV)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# Requirements du worker
 COPY requirements_worker.txt .
 
-# 1) Installer PyTorch CPU ONLY (évite le download CUDA énorme)
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+# torch cpu
+RUN pip install --no-cache-dir --retries 10 --timeout 1000 \
+    --index-url https://download.pytorch.org/whl/cpu \
     torch==2.9.1+cpu torchvision==0.24.1+cpu
 
-# 2) Installer le reste
-# 3) Forcer OpenCV headless uniquement (supprime opencv-python si installé via ultralytics)
-RUN pip install --no-cache-dir -r requirements_worker.txt \
-    && pip uninstall -y opencv-python opencv-contrib-python || true \
-    && pip install --no-cache-dir --force-reinstall opencv-python-headless==4.12.0.88
+# le reste (inclut opencv-python-headless)
+RUN pip install --no-cache-dir --retries 10 --timeout 1000 -r requirements_worker.txt
 
-# Code
 COPY . /app/backend
-
 ENV PYTHONPATH=/app
 
 CMD ["python", "-m", "backend.workers.camera_worker"]

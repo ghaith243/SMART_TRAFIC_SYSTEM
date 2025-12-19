@@ -33,10 +33,19 @@ def build_metric_and_detections(
     detections: List[dict],
     processing_time: float,
     occupancy_ratio: float = 0.0,
+    vehicle_count_for_congestion: int | None = None,
+    congestion_level_override: str | None = None,
+    congestion_score_override: float | None = None,
 ) -> Tuple[TrafficMetric, List[VehicleDetection]]:
 
     vehicle_count = len(detections)
-    congestion_level, congestion_score = compute_congestion_level(vehicle_count, occupancy_ratio)
+
+    count_for_cong = vehicle_count_for_congestion if vehicle_count_for_congestion is not None else vehicle_count
+
+    if congestion_level_override is not None and congestion_score_override is not None:
+        congestion_level, congestion_score = congestion_level_override, congestion_score_override
+    else:
+        congestion_level, congestion_score = compute_congestion_level(count_for_cong, occupancy_ratio)
 
     metric = TrafficMetric(
         route_id=route_id,

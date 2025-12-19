@@ -3,34 +3,48 @@ from typing import List, Dict
 import cv2
 from ultralytics import YOLO
 
-# Véhicules (COCO) — sans "person"
-# (train est optionnel: souvent inutile en trafic routier)
-VEHICLE_CLASSES = {"car", "truck", "bus", "motorcycle", "bicycle"}  # + "train" si tu veux
+# Véhicules COCO (sans piétons). Ajoute "bicycle" si tu veux aussi les vélos.
+VEHICLE_CLASSES = {"car", "truck", "bus", "motorcycle"}
+
 
 class YoloVehicleDetector:
     def __init__(
         self,
-        model_path: str = "yolov8s.pt",   # ⭐ mieux que yolov8n pour motos/objets petits
-        conf: float = 0.35,              # ↑ moins de faux positifs (si tu rates trop, baisse à 0.25)
+        model_path: str = "yolov8s.pt",   # ✅ YOLOv8s par défaut
+        conf: float = 0.25,
         iou: float = 0.5,
-        imgsz: int = 1280,               # ↑ mieux pour petites motos (plus lent)
-        min_box_area_ratio: float = 0.001 # filtre bbox trop petites (ratio de l'image)
+        imgsz: int = 960,
+        min_box_area: int = 900,
+        device: str = "cpu",
     ):
         self.model = YOLO(model_path)
-        self.conf = conf
-        self.iou = iou
-        self.imgsz = imgsz
-        self.min_box_area_ratio = min_box_area_ratio
+        self.conf = float(conf)
+        self.iou = float(iou)
+        self.imgsz = int(imgsz)
+        self.min_box_area = int(min_box_area)
+        self.device = device
 
+        # Récupération robuste des noms de classes (dict ou list)
+        names = self.model.names
+        if isinstance(names, dict):
+            id_to_name = names
+        else:
+            # list -> dict
+            id_to_name = {i: n for i, n in enumerate(names)}
+
+        # IDs des classes véhicules (filtrage directement dans predict)
         self.vehicle_class_ids = [
-            cls_id for cls_id, name in self.model.names.items()
+            cls_id for cls_id, name in id_to_name.items()
             if name in VEHICLE_CLASSES
         ]
 
-    def detect_vehicles(self, frame_bgr) -> List[Dict]:
-        h, w = frame_bgr.shape[:2]
-        min_area = int(self.min_box_area_ratio * (w * h))
+        if not self.vehicle_class_ids:
+            raise RuntimeError(
+                f"Aucune classe véhicule trouvée dans le modèle. "
+                f"VEHICLE_CLASSES={VEHICLE_CLASSES}, model.names={id_to_name}"
+            )
 
+    def detect_vehicles(self, frame_bgr) -> List[Dict]:
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
 
         results = self.model.predict(
@@ -38,7 +52,8 @@ class YoloVehicleDetector:
             conf=self.conf,
             iou=self.iou,
             imgsz=self.imgsz,
-            classes=self.vehicle_class_ids,   # ✅ exclut person dès l’inférence
+            classes=self.vehicle_class_ids,  # ✅ exclut person dès l’inférence
+            device=self.device,
             verbose=False,
         )
 
@@ -50,14 +65,17 @@ class YoloVehicleDetector:
                 label = r.names[cls_id]
 
                 x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
-                area = max(0, x2 - x1) * max(0, y2 - y1)
-                if area < min_area:
+
+                # Filtre anti-faux positifs (bbox trop petite)
+                if (x2 - x1) * (y2 - y1) < self.min_box_area:
                     continue
 
-                detections.append({
-                    "type": label,
-                    "confidence": score,
-                    "bbox": (x1, y1, x2, y2),
-                })
+                detections.append(
+                    {
+                        "type": label,
+                        "confidence": score,
+                        "bbox": (x1, y1, x2, y2),
+                    }
+                )
 
         return detections

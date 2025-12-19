@@ -61,7 +61,6 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      # Dev: monter le code pour refléter les changements sans rebuild
       - ./backend:/app/backend
       - ./backend/static/videos:/app/backend/static/videos
     command: >
@@ -103,19 +102,16 @@ services:
       RABBITMQ_PASSWORD: guest
       VIDEO_BASE_PATH: /app/backend/static/videos
 
-      # ✅ Ultralytics config + cache persistants
       YOLO_CONFIG_DIR: /app/models/Ultralytics
       TORCH_HOME: /app/models/torch
       HF_HOME: /app/models/hf
 
-      # (optionnel) si tu veux fixer un chemin modèle dans ton code
-      # YOLO_MODEL_PATH: /app/models/yolov8s.pt
+      MPLCONFIGDIR: /app/models/mpl
+
     volumes:
-      # Dev: garder le worker synchronisé avec le code local
       - ./backend:/app/backend
       - ./backend/static/videos:/app/backend/static/videos
 
-      # ✅ volume persistant pour modèles/caches YOLO
       - yolo_models:/app/models
     command: ["python", "-m", "backend.workers.camera_worker"]
 
@@ -129,10 +125,14 @@ services:
       backend:
         condition: service_healthy
     environment:
-      # adapte selon ton code Dash si tu lis une variable
-      BACKEND_URL: http://backend:8000
+      API_INTERNAL_URL: http://backend:8000   
+      API_PUBLIC_URL: http://localhost:8000
     ports:
       - "8050:8050"
+
+    volumes:
+      - ./frontend:/app
+
     command: ["python", "app.py"]
 
 volumes:

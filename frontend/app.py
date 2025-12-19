@@ -9,7 +9,8 @@ from dash.dependencies import Input, Output, State, ALL
 from flask import redirect
 
 # ---------- CONFIG ----------
-API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+API_INTERNAL_URL = os.getenv("API_INTERNAL_URL", "http://backend:8000")
+API_PUBLIC_URL = os.getenv("API_PUBLIC_URL", "http://localhost:8000")
 PAGE_SIZE = 5
 
 app = dash.Dash(
@@ -163,9 +164,9 @@ def build_cameras_page():
                 children=[
                     html.Div(
                         className="header",
-                        children=[html.H1("Cameras", className="title")],
+                        children=[html.H1("Cameras Management", className="title")],
                     ),
-                    dcc.Interval(id="cameras-interval", interval=2 * 1000, n_intervals=0),
+                    dcc.Interval(id="cameras-interval", interval=10 * 1000, n_intervals=0),
                     html.Div(
                         className="camera-grid",
                         children=[
@@ -564,21 +565,18 @@ def build_cameras_feedback_modal():
     Input("cameras-action-done", "children"),
 )
 def update_cameras_list(n_intervals, action_done):
+    # 1) Load cameras (internal)
     try:
-        resp = requests.get(f"{API_BASE_URL}/cameras/")
+        resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=2.5)
         resp.raise_for_status()
-        cameras = resp.json()
+        cameras = resp.json() or []
     except Exception as e:
-        return [
-            html.P(
-                f"Error loading cameras from backend: {e}",
-                style={"color": "red"},
-            )
-        ]
+        return [html.P(f"Error loading cameras from backend: {e}", style={"color": "red"})]
 
+    # 2) Load routes map (internal)
     routes_by_id = {}
     try:
-        rr = requests.get(f"{API_BASE_URL}/routes/", timeout=1.5)
+        rr = requests.get(f"{API_INTERNAL_URL}/routes/", timeout=2.0)
         if rr.status_code == 200:
             routes = rr.json() or []
             routes_by_id = {
@@ -591,114 +589,115 @@ def update_cameras_list(n_intervals, action_done):
 
     tiles = []
 
-    for cam in cameras or []:
+    for cam in cameras:
         camera_code = cam.get("camera_code")
         if not camera_code:
             continue
 
-        # ✅ STREAM YOLO ANNOTÉ (MJPEG)
-        annotated_src = f"{API_BASE_URL}/cameras/{camera_code}/annotated-stream"
+        # ✅ MJPEG stream => PUBLIC (navigateur)
+        annotated_src = f"{API_PUBLIC_URL}/cameras/{camera_code}/annotated-stream?ts={int(time.time())}"
 
-        # Infos redis (latest frame json)
+        # ✅ latest-frame json => INTERNAL (service->service)
         frame_info = None
         try:
-            fr = requests.get(
-                f"{API_BASE_URL}/cameras/{camera_code}/latest-frame",
-                timeout=0.6,
-            )
+            fr = requests.get(f"{API_INTERNAL_URL}/cameras/{camera_code}/latest-frame", timeout=0.8)
             if fr.status_code == 200:
                 frame_info = fr.json()
         except Exception:
             frame_info = None
 
-        # data shown on hover
-        congestion = cam.get("congestion_level", "N/A")
-        vcount = cam.get("vehicle_count", "N/A")
-        route_name = cam.get("route_name", "N/A")  # ✅ FIX
-        speed = cam.get("avg_speed_kmh", "N/A")
+        # HUD (priorité latest-frame)
+        hud_vehicle = (frame_info or {}).get("vehicle_count", cam.get("vehicle_count", "N/A"))
+        hud_cong = (frame_info or {}).get("congestion_level", cam.get("congestion_level", "N/A"))
+
         route_id = cam.get("route_id", "")
-        route_name = routes_by_id.get(route_id) or route_name
+        route_name = routes_by_id.get(route_id) or cam.get("route_name", "N/A")
+
         status_label = "Active" if cam.get("is_active") else "Inactive"
         badge_label = "LIVE" if cam.get("is_active") else "INACTIVE"
-
-        ts = frame_info.get("timestamp") if frame_info else None
-        fps = frame_info.get("fps") if frame_info else None
-        online = frame_info.get("is_online") if frame_info else None
 
         tiles.append(
             html.Div(
                 className="camera-tile",
                 children=[
-                    # ✅ IMPORTANT: MJPEG => html.Img (pas html.Video)
-                    html.Img(
-                        className="camera-video",
-                        src=annotated_src,
-                        alt=f"{camera_code} stream",
-                    ),
-                    # overlay hover
                     html.Div(
-                        className="camera-overlay",
+                        className="camera-media",
                         children=[
+                            html.Img(
+                                key=f"stream-{camera_code}",
+                                className="camera-video",
+                                src=annotated_src,
+                                alt=f"{camera_code} stream",
+                            ),
+
+                            # ✅ HUD fixe en bas à gauche
                             html.Div(
-                                className="overlay-top",
+                                className="camera-hud",
                                 children=[
-                                    html.Div(
-                                        className="overlay-title-wrap",
-                                        children=[
-                                            html.Div(
-                                                cam.get("name", camera_code),
-                                                className="overlay-title",
-                                            ),
-                                            html.Div(
-                                                f"Code: {camera_code}",
-                                                className="overlay-subtitle",
-                                            ),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="overlay-live",
-                                        children=[
-                                            html.Span(className="live-dot"),
-                                            html.Span(badge_label, className="live-text"),
-                                        ],
-                                    ),
+                                    html.Div(f"Vehicles: {hud_vehicle}", className="hud-line"),
+                                    html.Div(f"Congestion: {hud_cong}", className="hud-line"),
                                 ],
                             ),
-                            # ✅ HOVER CONTENT (route name + métriques)
+
+                            # ✅ Overlay hover
                             html.Div(
-                                className="overlay-body",
+                                className="camera-overlay",
                                 children=[
-                                    html.Div(f"Route : {route_name}", className="overlay-item"),
-                                    html.Div(f"Status : {status_label}", className="overlay-item"),
                                     html.Div(
-                                        className="actions",
+                                        className="overlay-top",
                                         children=[
-                                            html.Button(
-                                                id={"type": "open-edit-camera-modal-btn", "index": camera_code},
-                                                className="btn-action btn-edit",
-                                                title="Edit camera",
-                                                children=html.Img(
-                                                    src=app.get_asset_url("icons/edit.svg"),
-                                                    alt="Edit",
-                                                    style={"width": "16px", "height": "16px"},
-                                                ),
+                                            html.Div(
+                                                className="overlay-title-wrap",
+                                                children=[
+                                                    html.Div(cam.get("name", camera_code), className="overlay-title"),
+                                                    html.Div(f"Code: {camera_code}", className="overlay-subtitle"),
+                                                ],
                                             ),
-                                            html.Button(
-                                                id={"type": "delete-camera-btn", "index": camera_code},
-                                                className="btn-action btn-delete",
-                                                title="Delete camera",
-                                                children=html.Img(
-                                                    src=app.get_asset_url("icons/delete.svg"),
-                                                    alt="Delete",
-                                                    style={"width": "16px", "height": "16px"},
-                                                ),
+                                            html.Div(
+                                                className="overlay-live",
+                                                children=[
+                                                    html.Span(className="live-dot"),
+                                                    html.Span(badge_label, className="live-text"),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="overlay-body",
+                                        children=[
+                                            html.Div(f"Route : {route_name}", className="overlay-item"),
+                                            html.Div(f"Status : {status_label}", className="overlay-item"),
+                                            html.Div(
+                                                className="actions",
+                                                children=[
+                                                    html.Button(
+                                                        id={"type": "open-edit-camera-modal-btn", "index": camera_code},
+                                                        className="btn-action btn-edit",
+                                                        title="Edit camera",
+                                                        children=html.Img(
+                                                            src=app.get_asset_url("icons/edit.svg"),
+                                                            alt="Edit",
+                                                            style={"width": "16px", "height": "16px"},
+                                                        ),
+                                                    ),
+                                                    html.Button(
+                                                        id={"type": "delete-camera-btn", "index": camera_code},
+                                                        className="btn-action btn-delete",
+                                                        title="Delete camera",
+                                                        children=html.Img(
+                                                            src=app.get_asset_url("icons/delete.svg"),
+                                                            alt="Delete",
+                                                            style={"width": "16px", "height": "16px"},
+                                                        ),
+                                                    ),
+                                                ],
                                             ),
                                         ],
                                     ),
                                 ],
                             ),
                         ],
-                    ),
+                    )
                 ],
             )
         )
@@ -1143,7 +1142,7 @@ def safe_int(v):
 )
 def update_routes_table_and_pagination(search_value, page_clicks, action_done, current_page):
     try:
-        resp = requests.get(f"{API_BASE_URL}/routes/")
+        resp = requests.get(f"{API_INTERNAL_URL}/routes/")
         resp.raise_for_status()
         routes = resp.json()
     except Exception as e:
@@ -1344,7 +1343,7 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
 
         route_id = trig.get("index")
         try:
-            resp = requests.get(f"{API_BASE_URL}/routes/{route_id}")
+            resp = requests.get(f"{API_INTERNAL_URL}/routes/{route_id}")
             resp.raise_for_status()
             r = resp.json()
         except Exception:
@@ -1424,7 +1423,7 @@ def routes_crud_actions(
 
         ok = False
         try:
-            resp = requests.post(f"{API_BASE_URL}/routes/", json=payload, timeout=2)
+            resp = requests.post(f"{API_INTERNAL_URL}/routes/", json=payload, timeout=2)
             ok = 200 <= resp.status_code < 300
         except Exception as e:
             print("Error creating route:", e)
@@ -1475,7 +1474,7 @@ def routes_crud_actions(
         if payload:
             ok = False
             try:
-                resp = requests.put(f"{API_BASE_URL}/routes/{edit_id}", json=payload, timeout=2)
+                resp = requests.put(f"{API_INTERNAL_URL}/routes/{edit_id}", json=payload, timeout=2)
                 ok = 200 <= resp.status_code < 300
             except Exception as e:
                 print("Error updating route:", e)
@@ -1567,7 +1566,7 @@ def confirm_delete_route(n, pending_route_id):
 
     ok = False
     try:
-        resp = requests.delete(f"{API_BASE_URL}/routes/{pending_route_id}", timeout=2)
+        resp = requests.delete(f"{API_INTERNAL_URL}/routes/{pending_route_id}", timeout=2)
         ok = resp.status_code in (200, 204)
     except Exception as e:
         print("Error deleting route:", e)
@@ -1672,7 +1671,7 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
 
         camera_code = trig.get("index")
         try:
-            resp = requests.get(f"{API_BASE_URL}/cameras/{camera_code}", timeout=2)
+            resp = requests.get(f"{API_INTERNAL_URL}/cameras/{camera_code}", timeout=2)
             resp.raise_for_status()
             cam = resp.json()
         except Exception:
@@ -1748,7 +1747,7 @@ def cameras_update_delete_actions(
         if payload:
             ok = False
             try:
-                resp = requests.put(f"{API_BASE_URL}/cameras/{camera_code}", json=payload, timeout=2)
+                resp = requests.put(f"{API_INTERNAL_URL}/cameras/{camera_code}", json=payload, timeout=2)
                 ok = 200 <= resp.status_code < 300
             except Exception as e:
                 print("Error updating camera:", e)
@@ -1812,7 +1811,7 @@ def create_camera(n, code, name, route_id, source_type, source_url, is_active):
 
     ok = False
     try:
-        resp = requests.post(f"{API_BASE_URL}/cameras/", json=payload, timeout=2)
+        resp = requests.post(f"{API_INTERNAL_URL}/cameras/", json=payload, timeout=2)
         ok = 200 <= resp.status_code < 300
     except Exception as e:
         print("Error creating camera:", e)
@@ -1900,7 +1899,7 @@ def confirm_delete_camera(n, pending_camera_code):
 
     ok = False
     try:
-        resp = requests.delete(f"{API_BASE_URL}/cameras/{pending_camera_code}", timeout=2)
+        resp = requests.delete(f"{API_INTERNAL_URL}/cameras/{pending_camera_code}", timeout=2)
         ok = resp.status_code in (200, 204)
     except Exception as e:
         print("Error deleting camera:", e)
@@ -1981,9 +1980,9 @@ def camera_live_controls(starts, stops):
 
     try:
         if trig.get("type") == "cam-start":
-            requests.post(f"{API_BASE_URL}/cameras/{camera_code}/start-live", timeout=1.2)
+            requests.post(f"{API_INTERNAL_URL}/cameras/{camera_code}/start-live", timeout=1.2)
         elif trig.get("type") == "cam-stop":
-            requests.post(f"{API_BASE_URL}/cameras/{camera_code}/stop-live", timeout=1.2)
+            requests.post(f"{API_INTERNAL_URL}/cameras/{camera_code}/stop-live", timeout=1.2)
     except Exception as e:
         print("Error sending live command:", e)
 
