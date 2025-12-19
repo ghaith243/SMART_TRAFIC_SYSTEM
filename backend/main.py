@@ -7,6 +7,7 @@ from .config.settings import STATIC_DIR, CORS_ORIGINS
 from .api import routes as routes_router
 from .api import cameras as cameras_router
 from .api import video_stream as video_router
+from .api import auth as auth_router
 
 
 app = FastAPI(
@@ -44,6 +45,7 @@ def read_root():
 app.include_router(routes_router.router)       # CRUD routes
 app.include_router(cameras_router.router)      # caméras + commandes
 app.include_router(video_router.router)        # /stream/{camera_code}
+app.include_router(auth_router.router)         # login / signup
 
 if __name__ == "__main__":
     import uvicorn

@@ -2,6 +2,7 @@ import math
 import time
 import requests
 import os
+import re
 
 import dash
 from dash import html, dcc, ctx
@@ -9,14 +10,14 @@ from dash.dependencies import Input, Output, State, ALL
 from flask import redirect
 
 # ---------- CONFIG ----------
-API_INTERNAL_URL = os.getenv("API_INTERNAL_URL", "http://backend:8000")
 API_PUBLIC_URL = os.getenv("API_PUBLIC_URL", "http://localhost:8000")
+API_INTERNAL_URL = os.getenv("API_INTERNAL_URL", API_PUBLIC_URL)
+API_AUTH_URL = os.getenv("API_AUTH_URL", API_PUBLIC_URL)
 PAGE_SIZE = 5
 
 app = dash.Dash(
     __name__,
     suppress_callback_exceptions=True,
-    url_base_pathname="/admin/",
 )
 
 server = app.server
@@ -24,11 +25,11 @@ server = app.server
 
 @server.route("/")
 def _root_redirect():
-    return redirect("/admin/routes")
+    return redirect("/login")
 
 
 # ---------- TOP NAVBAR ----------
-def build_top_navbar():
+def build_top_navbar(logout_id="logout-btn"):
     return html.Nav(
         className="top-navbar",
         children=[
@@ -51,6 +52,7 @@ def build_top_navbar():
                             html.Button(
                                 className="top-navbar__icon-button",
                                 title="Settings",
+                                id=logout_id,
                                 children=html.Img(
                                     src=app.get_asset_url("icons/settings.svg"),
                                     className="top-navbar__icon-svg",
@@ -150,6 +152,359 @@ def build_sidebar():
                     ],
                 ),
             ),
+        ],
+    )
+
+
+def build_user_sidebar():
+    return html.Div(
+        className="sidebar-wrapper",
+        children=[
+            html.Button(
+                id="user-sidebar-toggle",
+                className="sidebar-toggle",
+                children=html.Img(
+                    id="user-sidebar-toggle-icon",
+                    src=app.get_asset_url("icons/Close.svg"),
+                    className="toggle-icon",
+                    alt="Menu toggle",
+                ),
+            ),
+            html.Nav(
+                id="user-side-nav",
+                className="side-nav active",
+                children=html.Ul(
+                    className="menu-list",
+                    children=[
+                        html.Li(
+                            className="menu-item",
+                            children=dcc.Link(
+                                id="nav-user-home",
+                                className="menu-link",
+                                href="/user",
+                                children=[
+                                    html.Img(
+                                        id="ico-user-home",
+                                        src=app.get_asset_url("icons/route.svg"),
+                                        className="nav-ico",
+                                        alt="Home icon",
+                                    ),
+                                    html.Span("Home", className="menu-label"),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+            ),
+        ],
+    )
+
+
+# ---------- AUTH PAGES ----------
+def build_login_page():
+    return html.Div(
+        className="auth-page",
+        children=[
+            html.Div(
+                className="container",
+                children=[
+                    html.Div(
+                        className="login-card",
+                        children=[
+                            html.Div(
+                                className="logo-container",
+                                children=html.Img(
+                                    src=app.get_asset_url("icons/logo.png"),
+                                    width="120",
+                                    height="120",
+                                    alt="Logo",
+                                ),
+                            ),
+                            html.H1("Nice to see you again"),
+                            html.Div(
+                                className="login-form",
+                                children=[
+                                    html.Div(
+                                        className="form-group",
+                                        children=[
+                                            dcc.Input(
+                                                id="login-email",
+                                                type="email",
+                                                placeholder=" ",
+                                            ),
+                                            html.Label("Email", htmlFor="login-email"),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="form-group",
+                                        children=[
+                                            html.Div(
+                                                className="password-input",
+                                                children=[
+                                                    dcc.Input(
+                                                        id="login-password",
+                                                        type="password",
+                                                        placeholder=" ",
+                                                    ),
+                                                    html.Label("Password", htmlFor="login-password"),
+                                                    html.Button(
+                                                        html.I(className="eye-icon"),
+                                                        id="login-toggle-password",
+                                                        type="button",
+                                                        className="toggle-password",
+                                                    ),
+                                                ],
+                                            )
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="form-options",
+                                        children=[
+                                            html.A(
+                                                "Forgot password?",
+                                                className="forgot-password",
+                                                href="#",
+                                            ),
+                                        ],
+                                    ),
+                                    html.Span(id="login-error", className="errorMsg"),
+                                    html.Button(
+                                        "Sign in",
+                                        id="login-submit",
+                                        className="login-button",
+                                        type="button",
+                                    ),
+                                ],
+                            ),
+                            html.Div(
+                                style={
+                                    "position": "relative",
+                                    "marginTop": "1.5rem",
+                                    "marginBottom": "1.5rem",
+                                    "display": "flex",
+                                    "alignItems": "center",
+                                    "justifyContent": "center",
+                                },
+                                children=[
+                                    html.Div(
+                                        style={
+                                            "position": "absolute",
+                                            "top": 0,
+                                            "right": 0,
+                                            "bottom": 0,
+                                            "left": 0,
+                                            "display": "flex",
+                                            "alignItems": "center",
+                                        },
+                                        children=html.Div(
+                                            style={
+                                                "width": "100%",
+                                                "borderTop": "1px solid rgb(229 231 235)",
+                                            }
+                                        ),
+                                    ),
+                                    html.Div(
+                                        "or",
+                                        style={
+                                            "position": "relative",
+                                            "paddingLeft": "1rem",
+                                            "paddingRight": "1rem",
+                                            "fontSize": "0.75rem",
+                                            "lineHeight": "1rem",
+                                            "color": "rgb(107 114 128)",
+                                            "backgroundColor": "rgb(255 255 255)",
+                                        },
+                                    ),
+                                ],
+                            ),
+                            html.P(
+                                className="signup-text",
+                                children=[
+                                    "Don't have an account? ",
+                                    dcc.Link("Sign up now", href="/signup"),
+                                ],
+                            ),
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+
+
+def build_signup_page():
+    return html.Div(
+        className="auth-page",
+        children=[
+            html.Div(
+                className="container",
+                children=[
+                    html.Div(
+                        className="login-card",
+                        children=[
+                            html.Div(
+                                className="logo-container",
+                                children=html.Img(
+                                    src=app.get_asset_url("icons/logo.png"),
+                                    width="120",
+                                    height="120",
+                                    alt="Logo",
+                                ),
+                            ),
+                            html.H1("Hello Admin, Ready to Get Started?"),
+                            html.Div(
+                                className="login-form",
+                                children=[
+                                    html.Div(
+                                        className="form-group",
+                                        children=[
+                                            dcc.Input(
+                                                id="signup-email",
+                                                type="email",
+                                                placeholder="  ",
+                                            ),
+                                            html.Label("Email", htmlFor="signup-email"),
+                                        ],
+                                    ),
+                                    html.Span(id="signup-email-error", className="errorMsg"),
+                                    html.Div(
+                                        className="form-group",
+                                        children=[
+                                            dcc.Input(
+                                                id="signup-username",
+                                                type="text",
+                                                placeholder="  ",
+                                            ),
+                                            html.Label("User Name", htmlFor="signup-username"),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="form-group",
+                                        children=[
+                                            html.Div(
+                                                className="password-input",
+                                                children=[
+                                                    dcc.Input(
+                                                        id="signup-password",
+                                                        type="password",
+                                                        placeholder=" ",
+                                                    ),
+                                                    html.Label("Password", htmlFor="signup-password"),
+                                                    html.Button(
+                                                        html.I(className="eye-icon"),
+                                                        id="signup-toggle-password",
+                                                        type="button",
+                                                        className="toggle-password",
+                                                    ),
+                                                ],
+                                            )
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="form-group",
+                                        children=[
+                                            html.Div(
+                                                className="password-input",
+                                                children=[
+                                                    dcc.Input(
+                                                        id="signup-confirm-password",
+                                                        type="password",
+                                                        placeholder=" ",
+                                                    ),
+                                                    html.Label("Confirm Password", htmlFor="signup-confirm-password"),
+                                                    html.Button(
+                                                        html.I(className="eye-icon"),
+                                                        id="signup-toggle-confirm",
+                                                        type="button",
+                                                        className="toggle-password",
+                                                    ),
+                                                ],
+                                            )
+                                        ],
+                                    ),
+                                    html.Span(id="signup-confirm-msg", className="errorMsg"),
+                                    html.Span(id="signup-error", className="errorMsg"),
+                                    dcc.Interval(
+                                        id="signup-msg-interval",
+                                        interval=2500,
+                                        n_intervals=0,
+                                        disabled=True,
+                                    ),
+                                    html.Button(
+                                        "Sign up",
+                                        id="signup-submit",
+                                        className="login-button",
+                                        type="button",
+                                    ),
+                                ],
+                            ),
+                            html.Div(
+                                style={
+                                    "position": "relative",
+                                    "marginTop": "1.5rem",
+                                    "marginBottom": "1.5rem",
+                                    "display": "flex",
+                                    "alignItems": "center",
+                                    "justifyContent": "center",
+                                },
+                                children=[
+                                    html.Div(
+                                        style={
+                                            "position": "absolute",
+                                            "top": 0,
+                                            "right": 0,
+                                            "bottom": 0,
+                                            "left": 0,
+                                            "display": "flex",
+                                            "alignItems": "center",
+                                        },
+                                        children=html.Div(
+                                            style={
+                                                "width": "100%",
+                                                "borderTop": "1px solid rgb(229 231 235)",
+                                            }
+                                        ),
+                                    ),
+                                    html.Div(
+                                        "or",
+                                        style={
+                                            "position": "relative",
+                                            "paddingLeft": "1rem",
+                                            "paddingRight": "1rem",
+                                            "fontSize": "0.75rem",
+                                            "lineHeight": "1rem",
+                                            "color": "rgb(107 114 128)",
+                                            "backgroundColor": "rgb(255 255 255)",
+                                        },
+                                    ),
+                                ],
+                            ),
+                            html.P(
+                                className="signup-text",
+                                children=[
+                                    "Already have an account? ",
+                                    dcc.Link("Sign in now", href="/login"),
+                                ],
+                            ),
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+
+
+def build_user_page():
+    return html.Div(
+        className="user-page",
+        children=[
+            html.Div(
+                className="user-card",
+                children=[
+                    html.H2(id="user-welcome", className="user-title"),
+                    html.P("Interface utilisateur globale (à compléter).", className="user-subtitle"),
+                ],
+            )
         ],
     )
 
@@ -990,7 +1345,12 @@ app.layout = html.Div(
     className="app-root",
     children=[
         dcc.Location(id="url", refresh=False),
+        dcc.Location(id="post-auth-redirect", refresh=True),
+        dcc.Store(id="auth-token", storage_type="local"),
+        dcc.Store(id="auth-username", storage_type="local"),
+        dcc.Store(id="auth-role", storage_type="local"),
         dcc.Store(id="current-page", data=1),
+        dcc.Store(id="signup-msg-timer", data=0),
         dcc.Store(id="pending-delete-route-id"),
         dcc.Store(id="pending-delete-camera-code"),
         dcc.Store(id="routes-feedback-status"),
@@ -999,32 +1359,58 @@ app.layout = html.Div(
         dcc.Interval(id="cameras-feedback-autoclose", interval=2500, n_intervals=0, disabled=True),
         html.Div(id="routes-action-done", style={"display": "none"}),
         html.Div(id="cameras-action-done", style={"display": "none"}),
-        build_top_navbar(),
         html.Div(
-            id="app-shell",
-            className="app-shell sidebar-open",
+            id="admin-container",
             children=[
-                build_sidebar(),
-                html.Main(
-                    id="app-content",
-                    className="app-content",
+                build_top_navbar("logout-btn"),
+                html.Div(
+                    id="app-shell",
+                    className="app-shell sidebar-open",
                     children=[
-                        html.Div(id="page-routes", children=build_routes_page()),
-                        html.Div(
-                            id="page-cameras",
-                            children=build_cameras_page(),
-                            style={"display": "none"},
+                        build_sidebar(),
+                        html.Main(
+                            id="app-content",
+                            className="app-content",
+                            children=[
+                                html.Div(id="page-routes", children=build_routes_page()),
+                                html.Div(
+                                    id="page-cameras",
+                                    children=build_cameras_page(),
+                                    style={"display": "none"},
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                build_add_camera_modal(),
+                build_edit_camera_modal(),
+                build_confirm_delete_route_modal(),
+                build_routes_feedback_modal(),
+                build_confirm_delete_camera_modal(),
+                build_cameras_feedback_modal(),
+            ],
+        ),
+        html.Div(id="page-login", children=build_login_page(), style={"display": "none"}),
+        html.Div(id="page-signup", children=build_signup_page(), style={"display": "none"}),
+        html.Div(
+            id="user-container",
+            style={"display": "none"},
+            children=[
+                build_top_navbar("logout-btn-user"),
+                html.Div(
+                    id="user-app-shell",
+                    className="app-shell sidebar-open",
+                    children=[
+                        build_user_sidebar(),
+                        html.Main(
+                            id="user-content",
+                            className="app-content",
+                            children=[html.Div(id="page-user-home", children=build_user_page())],
                         ),
                     ],
                 ),
             ],
         ),
-        build_add_camera_modal(),
-        build_edit_camera_modal(),
-        build_confirm_delete_route_modal(),
-        build_routes_feedback_modal(),
-        build_confirm_delete_camera_modal(),
-        build_cameras_feedback_modal(),
     ],
 )
 
@@ -1037,6 +1423,24 @@ app.layout = html.Div(
     Input("sidebar-toggle", "n_clicks"),
 )
 def toggle_sidebar(n_clicks):
+    if not n_clicks or n_clicks % 2 == 0:
+        sidebar_class = "side-nav active"
+        icon_src = app.get_asset_url("icons/Close.svg")
+        shell_class = "app-shell sidebar-open"
+    else:
+        sidebar_class = "side-nav"
+        icon_src = app.get_asset_url("icons/Menu.svg")
+        shell_class = "app-shell"
+    return sidebar_class, icon_src, shell_class
+
+
+@app.callback(
+    Output("user-side-nav", "className"),
+    Output("user-sidebar-toggle-icon", "src"),
+    Output("user-app-shell", "className"),
+    Input("user-sidebar-toggle", "n_clicks"),
+)
+def toggle_user_sidebar(n_clicks):
     if not n_clicks or n_clicks % 2 == 0:
         sidebar_class = "side-nav active"
         icon_src = app.get_asset_url("icons/Close.svg")
@@ -1074,6 +1478,261 @@ def set_active_link(pathname):
         "menu-link active" if routes_active else "menu-link",
         "menu-link active" if cameras_active else "menu-link",
     )
+
+
+@app.callback(
+    Output("nav-user-home", "className"),
+    Input("url", "pathname"),
+)
+def set_active_user_link(pathname):
+    is_active = pathname in ("/user", "/user/", "/user/home")
+    return "menu-link active" if is_active else "menu-link"
+
+
+@app.callback(
+    Output("admin-container", "style"),
+    Output("page-login", "style"),
+    Output("page-signup", "style"),
+    Output("user-container", "style"),
+    Input("url", "pathname"),
+    State("auth-token", "data"),
+    State("auth-role", "data"),
+)
+def route_visibility(pathname, token, role):
+    # Default hidden
+    hide = {"display": "none"}
+    show = {"display": "block"}
+
+    if pathname in (None, "/", "/login"):
+        if token and role == "admin":
+            return show, hide, hide, hide
+        if token:
+            return hide, hide, hide, show
+        return hide, show, hide, hide
+
+    if pathname in ("/signup", "/admin/signup"):
+        return hide, hide, show, hide
+
+    if pathname.startswith("/admin"):
+        if token and role == "admin":
+            return show, hide, hide, hide
+        return hide, show, hide, hide
+
+    if pathname == "/user" or pathname.startswith("/user"):
+        if token:
+            return hide, hide, hide, show
+        return hide, show, hide, hide
+
+    # Fallback to login
+    return hide, show, hide, hide
+
+
+@app.callback(
+    Output("auth-token", "data", allow_duplicate=True),
+    Output("auth-username", "data", allow_duplicate=True),
+    Output("auth-role", "data", allow_duplicate=True),
+    Output("login-error", "children"),
+    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Input("login-submit", "n_clicks"),
+    State("login-email", "value"),
+    State("login-password", "value"),
+    prevent_initial_call=True,
+)
+def handle_login(n_clicks, email, password):
+    if not n_clicks:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    if not email or not password:
+        return dash.no_update, dash.no_update, dash.no_update, "Email and password are required.", dash.no_update
+
+    try:
+        resp = requests.post(
+            f"{API_AUTH_URL}/auth/login",
+            json={"email": email, "password": password},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            msg = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+            return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
+        data = resp.json()
+        token = data["token"]["access_token"]
+        role = data["token"].get("role") or data["user"].get("role")
+        destination = data.get("destination") or ("/admin/routes" if role == "admin" else "/user")
+        return token, data["user"]["username"], role, "", destination
+    except Exception as e:
+        return dash.no_update, dash.no_update, dash.no_update, f"Login error: {e}", dash.no_update
+
+
+@app.callback(
+    Output("auth-token", "data", allow_duplicate=True),
+    Output("auth-username", "data", allow_duplicate=True),
+    Output("auth-role", "data", allow_duplicate=True),
+    Output("signup-error", "children"),
+    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Input("signup-submit", "n_clicks"),
+    State("signup-email", "value"),
+    State("signup-username", "value"),
+    State("signup-password", "value"),
+    State("signup-confirm-password", "value"),
+    State("url", "pathname"),
+    prevent_initial_call=True,
+)
+def handle_signup(n_clicks, email, username, password, confirm_password, pathname):
+    if not n_clicks:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    if not email or not username or not password or not confirm_password:
+        return dash.no_update, dash.no_update, dash.no_update, "All fields are required.", dash.no_update
+
+    if not is_valid_email(email):
+        return dash.no_update, dash.no_update, dash.no_update, "Invalid email format.", dash.no_update
+
+    if password != confirm_password:
+        return dash.no_update, dash.no_update, dash.no_update, "Passwords do not match.", dash.no_update
+
+    try:
+        inferred_role = "admin" if (pathname or "").startswith("/admin") else "user"
+        resp = requests.post(
+            f"{API_AUTH_URL}/auth/signup",
+            json={
+                "email": email,
+                "username": username,
+                "password": password,
+                "role": inferred_role,
+            },
+            timeout=10,
+        )
+        if resp.status_code not in (200, 201):
+            msg = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+            return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
+        data = resp.json()
+        token = data["token"]["access_token"]
+        role_resp = data["token"].get("role") or data["user"].get("role")
+        destination = data.get("destination") or ("/admin/routes" if role_resp == "admin" else "/user")
+        return token, data["user"]["username"], role_resp, "", destination
+    except Exception as e:
+        return dash.no_update, dash.no_update, dash.no_update, f"Signup error: {e}", dash.no_update
+
+
+@app.callback(
+    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Input("url", "pathname"),
+    State("auth-token", "data"),
+    State("auth-role", "data"),
+    prevent_initial_call=True,
+)
+def redirect_if_already_logged(pathname, token, role):
+    if pathname in ("/", "/login", "/signup", "/admin/signup") and token and role:
+        return "/admin/routes" if role == "admin" else "/user"
+    return dash.no_update
+
+
+@app.callback(
+    Output("user-welcome", "children"),
+    Input("auth-username", "data"),
+)
+def update_user_welcome(username):
+    if username:
+        return f"Bienvenue {username}"
+    return "Bienvenue"
+
+
+def is_valid_email(value: str) -> bool:
+    if not value:
+        return False
+    pattern = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+    return re.match(pattern, value.strip()) is not None
+
+
+@app.callback(
+    Output("signup-email-error", "children"),
+    Input("signup-email", "value"),
+)
+def validate_signup_email(value):
+    if not value:
+        return ""
+    if is_valid_email(value):
+        return ""
+    return "Invalid email format."
+
+
+@app.callback(
+    Output("auth-token", "data", allow_duplicate=True),
+    Output("auth-username", "data", allow_duplicate=True),
+    Output("auth-role", "data", allow_duplicate=True),
+    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Input("logout-btn", "n_clicks"),
+    Input("logout-btn-user", "n_clicks"),
+    prevent_initial_call=True,
+)
+def handle_logout(n_clicks_admin, n_clicks_user):
+    if not n_clicks_admin and not n_clicks_user:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    return None, None, None, "/login"
+
+
+@app.callback(
+    Output("login-password", "type"),
+    Output("login-toggle-password", "className"),
+    Input("login-toggle-password", "n_clicks"),
+)
+def toggle_login_password(n_clicks):
+    if n_clicks and n_clicks % 2 == 1:
+        return "text", "toggle-password show"
+    return "password", "toggle-password"
+
+
+@app.callback(
+    Output("signup-password", "type"),
+    Output("signup-toggle-password", "className"),
+    Input("signup-toggle-password", "n_clicks"),
+)
+def toggle_signup_password(n_clicks):
+    if n_clicks and n_clicks % 2 == 1:
+        return "text", "toggle-password show"
+    return "password", "toggle-password"
+
+
+@app.callback(
+    Output("signup-confirm-password", "type"),
+    Output("signup-toggle-confirm", "className"),
+    Input("signup-toggle-confirm", "n_clicks"),
+)
+def toggle_signup_confirm(n_clicks):
+    if n_clicks and n_clicks % 2 == 1:
+        return "text", "toggle-password show"
+    return "password", "toggle-password"
+
+
+@app.callback(
+    Output("signup-confirm-msg", "children"),
+    Output("signup-confirm-msg", "className"),
+    Output("signup-msg-interval", "disabled"),
+    Output("signup-msg-timer", "data"),
+    Input("signup-password", "value"),
+    Input("signup-confirm-password", "value"),
+)
+def validate_confirm_password(password, confirm_password):
+    if not confirm_password:
+        return "", "errorMsg", True, 0
+    if password == confirm_password:
+        return "Matching password", "errorMsg text-success", False, 0
+    return "Passwords do not match.", "errorMsg text-danger", False, 0
+
+
+@app.callback(
+    Output("signup-confirm-msg", "children", allow_duplicate=True),
+    Output("signup-msg-interval", "disabled", allow_duplicate=True),
+    Input("signup-msg-interval", "n_intervals"),
+    State("signup-confirm-msg", "children"),
+    prevent_initial_call=True,
+)
+def hide_confirm_message(n_intervals, current_msg):
+    if not n_intervals:
+        return dash.no_update, dash.no_update
+    if current_msg:
+        return "", True
+    return dash.no_update, True
 
 
 # ---------- HELPERS ----------

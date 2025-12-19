@@ -1320,20 +1320,30 @@ input:checked+.toggle-slider:before {
   width: 66px;
   height: 66px;
   border-radius: 50%;
-  border: none;
-  background: #d9d9d9;
-  color: #333;
+  border: 2px solid #4eadde;
+  background: #4eadde;
+  color: #fff;
   font-size: 34px;
   font-weight: 800;
   cursor: pointer;
+  box-shadow: 0 6px 18px rgba(78, 173, 222, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  margin-top: 6px;
 }
 
 .add-circle-btn:hover{
-  filter: brightness(.95);
+  background: #3993c4;
+  box-shadow: 0 10px 24px rgba(78, 173, 222, 0.35);
+  transform: translateY(-1px);
+}
+
+.add-circle-btn:active{
+  transform: translateY(0);
+  box-shadow: 0 4px 12px rgba(78, 173, 222, 0.25);
 }
 
 .add-tile-label{
-  margin-top: 10px;
+  margin-top: 6px;
   font-weight: 700;
   color: #666;
 }
