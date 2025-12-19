@@ -174,7 +174,6 @@ def build_cameras_page():
                                 id="cameras-tiles",
                                 className="camera-grid-inner",
                             ),
-                            # ✅ le + tile est statique ici
                             html.Div(
                                 className="camera-tile add-tile",
                                 children=[
@@ -565,7 +564,6 @@ def build_cameras_feedback_modal():
     Input("cameras-action-done", "children"),
 )
 def update_cameras_list(n_intervals, action_done):
-    # 1) Load cameras (internal)
     try:
         resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=2.5)
         resp.raise_for_status()
@@ -573,7 +571,6 @@ def update_cameras_list(n_intervals, action_done):
     except Exception as e:
         return [html.P(f"Error loading cameras from backend: {e}", style={"color": "red"})]
 
-    # 2) Load routes map (internal)
     routes_by_id = {}
     try:
         rr = requests.get(f"{API_INTERNAL_URL}/routes/", timeout=2.0)
@@ -594,10 +591,8 @@ def update_cameras_list(n_intervals, action_done):
         if not camera_code:
             continue
 
-        # ✅ MJPEG stream => PUBLIC (navigateur)
         annotated_src = f"{API_PUBLIC_URL}/cameras/{camera_code}/annotated-stream?ts={int(time.time())}"
 
-        # ✅ latest-frame json => INTERNAL (service->service)
         frame_info = None
         try:
             fr = requests.get(f"{API_INTERNAL_URL}/cameras/{camera_code}/latest-frame", timeout=0.8)
@@ -606,7 +601,6 @@ def update_cameras_list(n_intervals, action_done):
         except Exception:
             frame_info = None
 
-        # HUD (priorité latest-frame)
         hud_vehicle = (frame_info or {}).get("vehicle_count", cam.get("vehicle_count", "N/A"))
         hud_cong = (frame_info or {}).get("congestion_level", cam.get("congestion_level", "N/A"))
 
@@ -630,7 +624,6 @@ def update_cameras_list(n_intervals, action_done):
                                 alt=f"{camera_code} stream",
                             ),
 
-                            # ✅ HUD fixe en bas à gauche
                             html.Div(
                                 className="camera-hud",
                                 children=[
@@ -639,7 +632,6 @@ def update_cameras_list(n_intervals, action_done):
                                 ],
                             ),
 
-                            # ✅ Overlay hover
                             html.Div(
                                 className="camera-overlay",
                                 children=[
@@ -1027,7 +1019,6 @@ app.layout = html.Div(
                 ),
             ],
         ),
-        # ✅ modal au root (IMPORTANT)
         build_add_camera_modal(),
         build_edit_camera_modal(),
         build_confirm_delete_route_modal(),
@@ -1664,8 +1655,7 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
 
     if isinstance(trig, dict) and trig.get("type") == "open-edit-camera-modal-btn":
-        # Quand la grille des caméras se re-render (interval), les boutons dynamiques
-        # peuvent repasser par n_clicks=None et déclencher ce callback => on ignore.
+        
         if triggered_value is None or not triggered_value:
             return (dash.no_update,) * 7
 
