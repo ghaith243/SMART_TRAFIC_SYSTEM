@@ -6,6 +6,7 @@ import requests
 
 import dash
 import plotly.graph_objects as go
+import dash_leaflet as dl
 from dash import callback, ctx, dcc, html
 from dash import callback, ctx, html
 from dash.dependencies import Input, Output, State, ALL
@@ -269,12 +270,12 @@ DEFAULT_MAP_CENTER = (36.8065, 10.1815)
 
 
 @callback(
-    Output("user-map", "figure"),
+    Output("user-map-layer", "children"),
     Output("user-cameras-store", "data"),
     Input("user-map-interval", "n_intervals"),
     Input("user-path-store", "data"),
 )
-def update_user_map(n_intervals, path_data):
+def update_user_map_layer(n_intervals, path_data):
     cameras = []
     edges = []
 
@@ -292,128 +293,74 @@ def update_user_map(n_intervals, path_data):
     except Exception:
         edges = []
 
-    fig = go.Figure()
-
-    edge_lats = []
-    edge_lons = []
+    children = []
     for e in edges:
         if e.get("from_lat") is None or e.get("from_lon") is None:
             continue
         if e.get("to_lat") is None or e.get("to_lon") is None:
             continue
-        edge_lats.extend([e["from_lat"], e["to_lat"], None])
-        edge_lons.extend([e["from_lon"], e["to_lon"], None])
-
-    if edge_lats:
-        fig.add_trace(
-            go.Scattermapbox(
-                lat=edge_lats,
-                lon=edge_lons,
-                mode="lines",
-                line={"width": 2, "color": "#94a3b8"},
-                hoverinfo="skip",
-                name="Routes",
-            )
-        )
-
-    cam_lats = []
-    cam_lons = []
-    cam_text = []
-    cam_custom = []
-    for cam in cameras:
-        lat = cam.get("location_lat")
-        lon = cam.get("location_lon")
-        if lat is None or lon is None:
-            continue
-        cam_lats.append(lat)
-        cam_lons.append(lon)
-        cam_custom.append(cam.get("camera_code"))
-        cam_text.append(f"{cam.get('name') or cam.get('camera_code')}")
-
-    if cam_lats:
-        fig.add_trace(
-            go.Scattermapbox(
-                lat=cam_lats,
-                lon=cam_lons,
-                mode="markers+text",
-                marker={"size": 18, "color": "rgba(0,0,0,0)"},
-                text=["📷"] * len(cam_lats),
-                textfont={"size": 18, "color": "#1d4ed8"},
-                textposition="middle center",
-                hovertext=cam_text,
-                customdata=cam_custom,
-                hovertemplate="<b>%{hovertext}</b><extra></extra>",
-                name="Cameras",
+        children.append(
+            dl.Polyline(
+                positions=[
+                    [e["from_lat"], e["from_lon"]],
+                    [e["to_lat"], e["to_lon"]],
+                ],
+                color="#94a3b8",
+                weight=3,
+                opacity=0.8,
             )
         )
 
     if path_data and path_data.get("path"):
         path_points = path_data.get("path") or []
-        path_lats = [p["latitude"] for p in path_points]
-        path_lons = [p["longitude"] for p in path_points]
-        if path_lats and path_lons:
-            fig.add_trace(
-                go.Scattermapbox(
-                    lat=path_lats,
-                    lon=path_lons,
-                    mode="lines+markers",
-                    line={"width": 4, "color": "#55AEE1"},
-                    marker={"size": 8, "color": "#1d4ed8"},
-                    name="Path",
+        path_positions = [[p["latitude"], p["longitude"]] for p in path_points]
+        if path_positions:
+            children.append(
+                dl.Polyline(
+                    positions=path_positions,
+                    color="#55AEE1",
+                    weight=5,
+                    opacity=0.9,
                 )
             )
 
-    if not fig.data:
-        fig.add_trace(
-            go.Scattermapbox(
-                lat=[DEFAULT_MAP_CENTER[0]],
-                lon=[DEFAULT_MAP_CENTER[1]],
-                mode="markers",
-                marker={"size": 1, "opacity": 0},
-                hoverinfo="skip",
-                showlegend=False,
-                name="Base",
+    camera_icon = {
+        "iconUrl": "/assets/icons/camera-marker.svg",
+        "iconSize": [26, 26],
+        "iconAnchor": [13, 13],
+    }
+
+    for cam in cameras:
+        lat = cam.get("location_lat")
+        lon = cam.get("location_lon")
+        if lat is None or lon is None:
+            continue
+        camera_code = cam.get("camera_code")
+        children.append(
+            dl.Marker(
+                id={"type": "user-camera-marker", "index": camera_code},
+                position=[lat, lon],
+                icon=camera_icon,
             )
         )
 
-    center_lat = DEFAULT_MAP_CENTER[0]
-    center_lon = DEFAULT_MAP_CENTER[1]
-    if cam_lats:
-        center_lat = sum(cam_lats) / len(cam_lats)
-        center_lon = sum(cam_lons) / len(cam_lons)
-    elif edge_lats:
-        edge_lats_no_none = [v for v in edge_lats if v is not None]
-        edge_lons_no_none = [v for v in edge_lons if v is not None]
-        if edge_lats_no_none and edge_lons_no_none:
-            center_lat = sum(edge_lats_no_none) / len(edge_lats_no_none)
-            center_lon = sum(edge_lons_no_none) / len(edge_lons_no_none)
-
-    fig.update_layout(
-        mapbox={
-            "style": "open-street-map",
-            "center": {"lat": center_lat, "lon": center_lon},
-            "zoom": 12,
-        },
-        margin={"l": 0, "r": 0, "t": 0, "b": 0},
-        uirevision="user-map",
-        legend={"orientation": "h", "y": 0.01, "x": 0.01},
-    )
-
-    return fig, cameras
+    return children, cameras
 
 
 @callback(
     Output("user-camera-stream", "src"),
     Output("user-camera-info", "children"),
-    Input("user-map", "clickData"),
+    Input({"type": "user-camera-marker", "index": ALL}, "n_clicks"),
     State("user-cameras-store", "data"),
 )
-def update_user_camera_panel(click_data, cameras):
-    if not click_data or not cameras:
+def update_user_camera_panel(marker_clicks, cameras):
+    trig = ctx.triggered_id
+    if not isinstance(trig, dict) or not cameras:
+        return dash.no_update, dash.no_update
+    if trig.get("type") != "user-camera-marker":
         return dash.no_update, dash.no_update
 
-    point = click_data.get("points", [{}])[0]
-    camera_code = point.get("customdata")
+    camera_code = trig.get("index")
     if not camera_code:
         return dash.no_update, dash.no_update
 
