@@ -61,6 +61,8 @@ def list_cameras(db: Session = Depends(get_db)):
                 source_type=camera.source_type,
                 source_url=camera.source_url,
                 is_active=camera.is_active,
+                location_lat=camera.location_lat,
+                location_lon=camera.location_lon,
                 congestion_level=frame.congestion_level if frame else "N/A",
                 vehicle_count=frame.vehicle_count if frame else 0,
                 avg_speed_kmh=frame.avg_speed_kmh if frame else 0.0,
@@ -195,6 +197,8 @@ def create_camera(camera: CameraCreate, db: Session = Depends(get_db)):
         source_type=camera.source_type,
         source_url=camera.source_url,
         is_active=camera.is_active,
+        location_lat=camera.location_lat,
+        location_lon=camera.location_lon,
     )
 
     db.add(new_camera)
@@ -213,6 +217,8 @@ def create_camera(camera: CameraCreate, db: Session = Depends(get_db)):
         source_type=new_camera.source_type,
         source_url=new_camera.source_url,
         is_active=new_camera.is_active,
+        location_lat=new_camera.location_lat,
+        location_lon=new_camera.location_lon,
         congestion_level="N/A",
         vehicle_count=0,
         avg_speed_kmh=0.0,

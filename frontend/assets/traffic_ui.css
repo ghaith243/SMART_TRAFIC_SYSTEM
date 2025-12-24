@@ -1698,3 +1698,73 @@ input:checked+.toggle-slider:before {
   background: #0f1115;
   overflow: hidden;
 }
+
+/* ---------- User map layout ---------- */
+.user-page{
+  display: grid;
+  gap: 18px;
+}
+
+.user-map-layout{
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 18px;
+}
+
+.user-map-card,
+.user-info-card,
+.user-path-card{
+  background: #fff;
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+}
+
+.user-info-title{
+  margin-bottom: 0.75rem;
+  color: #1f2937;
+}
+
+.user-camera-stream{
+  width: 100%;
+  min-height: 240px;
+  border-radius: 12px;
+  background: #0f1115;
+  object-fit: contain;
+  display: block;
+}
+
+.user-camera-info{
+  margin-top: 12px;
+  color: #1f2937;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.user-camera-metrics{
+  display: grid;
+  gap: 6px;
+}
+
+.user-path-controls{
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.user-path-result{
+  margin-top: 10px;
+  color: #1f2937;
+  font-weight: 600;
+}
+
+@media (max-width: 900px){
+  .user-map-layout{
+    grid-template-columns: 1fr;
+  }
+
+  .user-path-controls{
+    grid-template-columns: 1fr;
+  }
+}

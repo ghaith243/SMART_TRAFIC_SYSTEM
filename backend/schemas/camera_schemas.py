@@ -10,6 +10,8 @@ class CameraBase(BaseModel):
     source_type: str  # 'local', 'rtsp', etc.
     source_url: str  # URL de la vidéo ou chemin local
     is_active: bool
+    location_lat: Optional[float] = None
+    location_lon: Optional[float] = None
 
 class CameraCreate(CameraBase):
     camera_code: str  # Code unique pour la caméra
@@ -21,6 +23,8 @@ class CameraUpdate(BaseModel):
     source_type: Optional[str] = None
     source_url: Optional[str] = None
     is_active: Optional[bool] = None
+    location_lat: Optional[float] = None
+    location_lon: Optional[float] = None
 
 class CameraResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
