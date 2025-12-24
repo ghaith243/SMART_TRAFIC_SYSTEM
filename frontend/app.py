@@ -10,9 +10,9 @@ from dash.dependencies import Input, Output, State, ALL
 from flask import redirect
 
 # ---------- CONFIG ----------
+API_INTERNAL_URL = os.getenv("API_INTERNAL_URL", "http://backend:8000")
 API_PUBLIC_URL = os.getenv("API_PUBLIC_URL", "http://localhost:8000")
-API_INTERNAL_URL = os.getenv("API_INTERNAL_URL", API_PUBLIC_URL)
-API_AUTH_URL = os.getenv("API_AUTH_URL", API_PUBLIC_URL)
+API_AUTH_URL = os.getenv("API_AUTH_URL", API_INTERNAL_URL) 
 PAGE_SIZE = 5
 
 app = dash.Dash(
