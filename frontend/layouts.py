@@ -1148,7 +1148,6 @@ def build_layout(app):
         className="app-root",
         children=[
             dcc.Location(id="url", refresh=False),
-            dcc.Location(id="post-auth-redirect", refresh=True),
             dcc.Store(id="auth-token", storage_type="local"),
             dcc.Store(id="auth-username", storage_type="local"),
             dcc.Store(id="auth-role", storage_type="local"),

@@ -1,15 +1,19 @@
+# /frontend/callbacks.py
 import math
 import re
 import time
 import requests
 
 import dash
-from dash import callback, ctx, dcc, html
+from dash import callback, ctx, html
 from dash.dependencies import Input, Output, State, ALL
 
 from config import API_AUTH_URL, API_INTERNAL_URL, API_PUBLIC_URL, PAGE_SIZE
 
-# ---------- CALLBACK : TOGGLE SIDEBAR ----------
+
+# =========================
+#   UI: SIDEBARS / NAV
+# =========================
 @callback(
     Output("side-nav", "className"),
     Output("sidebar-toggle-icon", "src"),
@@ -46,7 +50,6 @@ def toggle_user_sidebar(n_clicks):
     return sidebar_class, icon_src, shell_class
 
 
-# ---------- SWITCH PAGES (hide/show) ----------
 @callback(
     Output("page-routes", "style"),
     Output("page-cameras", "style"),
@@ -58,7 +61,6 @@ def switch_admin_pages(pathname):
     return {"display": "block"}, {"display": "none"}
 
 
-# ---------- ACTIVE LINK ----------
 @callback(
     Output("nav-routes", "className"),
     Output("nav-cameras", "className"),
@@ -67,7 +69,6 @@ def switch_admin_pages(pathname):
 def set_active_link(pathname):
     routes_active = pathname in ("/admin/routes", "/admin", "/admin/")
     cameras_active = pathname == "/admin/cameras"
-
     return (
         "menu-link active" if routes_active else "menu-link",
         "menu-link active" if cameras_active else "menu-link",
@@ -93,6 +94,12 @@ def set_signup_title(pathname):
     return "Hello, Ready to Get Started?"
 
 
+# =========================
+#   ROUTING (VISIBILITY)
+#   - SPA (no refresh)
+#   - user login: /login
+#   - admin login: /admin/login
+# =========================
 @callback(
     Output("admin-container", "style"),
     Output("page-login", "style"),
@@ -103,46 +110,42 @@ def set_signup_title(pathname):
     State("auth-role", "data"),
 )
 def route_visibility(pathname, token, role):
-    # Default hidden
     hide = {"display": "none"}
     show = {"display": "block"}
 
-    if pathname in (None, "/", "/login"):
-        if token and role == "admin":
+    # If logged in -> show correct container regardless of URL
+    if token:
+        if role == "admin":
             return show, hide, hide, hide
-        if token:
-            return hide, hide, hide, show
-        return hide, show, hide, hide
+        return hide, hide, hide, show
 
+    # Not logged in -> show signup only on signup URLs
     if pathname in ("/signup", "/admin/signup"):
         return hide, hide, show, hide
 
-    if pathname.startswith("/admin"):
-        if token and role == "admin":
-            return show, hide, hide, hide
-        return hide, show, hide, hide
-
-    if pathname == "/user" or pathname.startswith("/user"):
-        if token:
-            return hide, hide, hide, show
-        return hide, show, hide, hide
-
-    # Fallback to login
+    # Otherwise -> login page (covers /login and /admin/login and anything else)
     return hide, show, hide, hide
 
 
+# =========================
+#   AUTH
+#   - login POST /auth/login
+#   - signup POST /auth/signup
+#   - redirect by updating url.pathname (SPA)
+# =========================
 @callback(
     Output("auth-token", "data", allow_duplicate=True),
     Output("auth-username", "data", allow_duplicate=True),
     Output("auth-role", "data", allow_duplicate=True),
     Output("login-error", "children"),
-    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Output("url", "pathname", allow_duplicate=True),
     Input("login-submit", "n_clicks"),
     State("login-email", "value"),
     State("login-password", "value"),
+    State("url", "pathname"),
     prevent_initial_call=True,
 )
-def handle_login(n_clicks, email, password):
+def handle_login(n_clicks, email, password, pathname):
     if not n_clicks:
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
@@ -155,14 +158,26 @@ def handle_login(n_clicks, email, password):
             json={"email": email, "password": password},
             timeout=10,
         )
+
         if resp.status_code != 200:
-            msg = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+            msg = (
+                resp.json().get("detail")
+                if resp.headers.get("content-type", "").startswith("application/json")
+                else resp.text
+            )
             return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
+
         data = resp.json()
         token = data["token"]["access_token"]
         role = data["token"].get("role") or data["user"].get("role")
-        destination = data.get("destination") or ("/admin/routes" if role == "admin" else "/user")
+
+        # IMPORTANT: admin must use /admin/login
+        if (pathname or "") == "/admin/login" and role != "admin":
+            return dash.no_update, dash.no_update, dash.no_update, "This account is not an admin.", dash.no_update
+
+        destination = "/admin/routes" if role == "admin" else "/user"
         return token, data["user"]["username"], role, "", destination
+
     except Exception as e:
         return dash.no_update, dash.no_update, dash.no_update, f"Login error: {e}", dash.no_update
 
@@ -172,7 +187,7 @@ def handle_login(n_clicks, email, password):
     Output("auth-username", "data", allow_duplicate=True),
     Output("auth-role", "data", allow_duplicate=True),
     Output("signup-error", "children"),
-    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Output("url", "pathname", allow_duplicate=True),
     Input("signup-submit", "n_clicks"),
     State("signup-email", "value"),
     State("signup-username", "value"),
@@ -196,6 +211,7 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
 
     try:
         inferred_role = "admin" if (pathname or "").startswith("/admin") else "user"
+
         resp = requests.post(
             f"{API_AUTH_URL}/auth/signup",
             json={
@@ -206,37 +222,45 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
             },
             timeout=10,
         )
+
         if resp.status_code not in (200, 201):
-            msg = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+            msg = (
+                resp.json().get("detail")
+                if resp.headers.get("content-type", "").startswith("application/json")
+                else resp.text
+            )
             return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
-        data = resp.json()
-        token = data["token"]["access_token"]
-        return None, None, None, "", "/login"
+
+        # After signup -> go to the right login page
+        target_login = "/admin/login" if inferred_role == "admin" else "/login"
+        return None, None, None, "", target_login
+
     except Exception as e:
         return dash.no_update, dash.no_update, dash.no_update, f"Signup error: {e}", dash.no_update
 
 
 @callback(
-    Output("post-auth-redirect", "href", allow_duplicate=True),
-    Input("url", "pathname"),
-    State("auth-token", "data"),
-    State("auth-role", "data"),
+    Output("auth-token", "data", allow_duplicate=True),
+    Output("auth-username", "data", allow_duplicate=True),
+    Output("auth-role", "data", allow_duplicate=True),
+    Output("url", "pathname", allow_duplicate=True),
+    Input("logout-btn", "n_clicks"),
+    Input("logout-btn-user", "n_clicks"),
+    State("url", "pathname"),
     prevent_initial_call=True,
 )
-def redirect_if_already_logged(pathname, token, role):
-    if pathname in ("/", "/login", "/signup", "/admin/signup") and token and role:
-        return "/admin/routes" if role == "admin" else "/user"
-    return dash.no_update
+def handle_logout(n_clicks_admin, n_clicks_user, pathname):
+    if not n_clicks_admin and not n_clicks_user:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    # if we are in admin area -> go to admin login, else user login
+    target = "/admin/login" if (pathname or "").startswith("/admin") else "/login"
+    return None, None, None, target
 
 
-@callback(
-    Output("user-welcome", "children"),
-    Input("auth-username", "data"),
-)
-def update_user_welcome(username):
-    return ""
-
-
+# =========================
+#   AUTH FORM UX
+# =========================
 def is_valid_email(value: str) -> bool:
     if not value:
         return False
@@ -254,21 +278,6 @@ def validate_signup_email(value):
     if is_valid_email(value):
         return ""
     return "Invalid email format."
-
-
-@callback(
-    Output("auth-token", "data", allow_duplicate=True),
-    Output("auth-username", "data", allow_duplicate=True),
-    Output("auth-role", "data", allow_duplicate=True),
-    Output("post-auth-redirect", "href", allow_duplicate=True),
-    Input("logout-btn", "n_clicks"),
-    Input("logout-btn-user", "n_clicks"),
-    prevent_initial_call=True,
-)
-def handle_logout(n_clicks_admin, n_clicks_user):
-    if not n_clicks_admin and not n_clicks_user:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-    return None, None, None, "/login"
 
 
 @callback(
@@ -335,7 +344,9 @@ def hide_confirm_message(n_intervals, current_msg):
     return dash.no_update, True
 
 
-# ---------- HELPERS ----------
+# =========================
+#   HELPERS
+# =========================
 def compute_pages_to_show(total, current):
     if total <= 5:
         return list(range(1, total + 1))
@@ -487,7 +498,9 @@ def build_camera_tile(cam, route_lookup):
     )
 
 
-# ---------- CALLBACK : TABLE + PAGINATION (Routes) ----------
+# =========================
+#   ROUTES TABLE + PAGINATION
+# =========================
 @callback(
     Output("routes-table-body", "children"),
     Output("routes-pagination-wrapper", "children"),
@@ -659,7 +672,9 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     return table_rows, pagination_children, new_page
 
 
-# ---------- CALLBACK : CAMERA GRID ----------
+# =========================
+#   CAMERAS GRID
+# =========================
 @callback(
     Output("cameras-tiles", "children"),
     Input("cameras-interval", "n_intervals"),
@@ -696,9 +711,7 @@ def update_camera_tiles(n_intervals, action_done):
     try:
         routes_resp = requests.get(f"{API_INTERNAL_URL}/routes/", timeout=3)
         routes_resp.raise_for_status()
-        route_lookup = {
-            r["id"]: (r.get("name") or r["id"]) for r in routes_resp.json()
-        }
+        route_lookup = {r["id"]: (r.get("name") or r["id"]) for r in routes_resp.json()}
     except Exception:
         route_lookup = {}
 
@@ -727,7 +740,9 @@ def update_camera_tiles(n_intervals, action_done):
     return tiles
 
 
-# ---------- CALLBACK : ADD ROUTE MODAL OPEN/CLOSE ----------
+# =========================
+#   ROUTES MODALS
+# =========================
 @callback(
     Output("add-route-modal", "className"),
     Input("open-add-route-modal-btn", "n_clicks"),
@@ -743,7 +758,6 @@ def toggle_add_route_modal(open_n, close_n, cancel_n, confirm_n):
     return "modal-overlay hidden"
 
 
-# ---------- CALLBACK : EDIT ROUTE MODAL OPEN/CLOSE + PREFILL ----------
 @callback(
     Output("edit-route-modal", "className"),
     Output("edit-route-id", "value"),
@@ -787,7 +801,6 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
     return "modal-overlay hidden", "", "", "", "", "", ""
 
 
-# ---------- CALLBACK : ADD / EDIT / DELETE ROUTE (backend) ----------
 @callback(
     Output("routes-action-done", "children"),
     Output("routes-feedback-modal", "className", allow_duplicate=True),
@@ -948,7 +961,6 @@ def routes_crud_actions(
     return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
 
-# ---------- CONFIRM DELETE ROUTE (custom modal) ----------
 @callback(
     Output("confirm-delete-route-modal", "className"),
     Output("confirm-delete-route-subtitle", "children"),
@@ -1074,7 +1086,9 @@ def autoclose_routes_feedback(n, modal_class, status):
     return dash.no_update, dash.no_update, dash.no_update
 
 
-# ---------- ADD CAMERA MODAL OPEN/CLOSE ----------
+# =========================
+#   CAMERAS MODALS + CRUD
+# =========================
 @callback(
     Output("add-camera-modal", "className"),
     Input("open-add-camera-modal-btn", "n_clicks"),
@@ -1109,7 +1123,6 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
 
     if isinstance(trig, dict) and trig.get("type") == "open-edit-camera-modal-btn":
-        
         if triggered_value is None or not triggered_value:
             return (dash.no_update,) * 7
 
@@ -1131,7 +1144,6 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
             cam.get("is_active") if cam.get("is_active") is not None else None,
         )
 
-    # Fermer explicitement uniquement sur close/cancel/confirm (évite le flicker)
     if trig in (
         "close-edit-camera-modal-btn",
         "cancel-edit-camera-modal-btn",
@@ -1142,7 +1154,6 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
     return (dash.no_update,) * 7
 
 
-# ---------- UPDATE / DELETE CAMERA ----------
 @callback(
     Output("cameras-action-done", "children", allow_duplicate=True),
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
@@ -1171,7 +1182,6 @@ def cameras_update_delete_actions(
     trig = ctx.triggered_id
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
 
-    # UPDATE
     if trig == "confirm-edit-camera-modal-btn" and triggered_value:
         if not camera_code:
             return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
@@ -1220,7 +1230,6 @@ def cameras_update_delete_actions(
     return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
 
-# ---------- CREATE CAMERA ----------
 @callback(
     Output("cameras-action-done", "children"),
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
@@ -1297,7 +1306,6 @@ def create_camera(n, code, name, route_id, source_type, source_url, is_active):
     )
 
 
-# ---------- CONFIRM DELETE CAMERA (custom modal) ----------
 @callback(
     Output("confirm-delete-camera-modal", "className"),
     Output("confirm-delete-camera-subtitle", "children"),
