@@ -468,12 +468,65 @@ def build_user_page():
     return html.Div(
         className="user-page",
         children=[
+            dcc.Interval(id="user-map-interval", interval=5000, n_intervals=0),
+            dcc.Store(id="user-cameras-store"),
+            dcc.Store(id="user-path-store"),
             html.Div(
-                className="user-card",
+                className="user-map-layout",
                 children=[
-                    html.H2(id="user-welcome", className="user-title", style={"display": "none"}),
+                    html.Div(
+                        className="user-map-card",
+                        children=[
+                            html.H2("Traffic Map", className="user-title"),
+                            dcc.Graph(
+                                id="user-map",
+                                config={"displayModeBar": False, "scrollZoom": True},
+                                style={"height": "520px"},
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="user-info-card",
+                        children=[
+                            html.H3("Camera Details", className="user-info-title"),
+                            html.Img(id="user-camera-stream", className="user-camera-stream"),
+                            html.Div(
+                                id="user-camera-info",
+                                className="user-camera-info",
+                                children="Click a camera marker to view the live feed and metrics.",
+                            ),
+                        ],
+                    ),
                 ],
-            )
+            ),
+            html.Div(
+                className="user-path-card",
+                children=[
+                    html.H3("Shortest Path (A*)", className="user-info-title"),
+                    html.Div(
+                        className="user-path-controls",
+                        children=[
+                            dcc.Dropdown(
+                                id="path-start-node",
+                                placeholder="Start node",
+                                clearable=False,
+                            ),
+                            dcc.Dropdown(
+                                id="path-end-node",
+                                placeholder="End node",
+                                clearable=False,
+                            ),
+                            html.Button(
+                                "Find Path",
+                                id="path-find-btn",
+                                className="btn-btn btn-btn-primary",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                    html.Div(id="path-result", className="user-path-result"),
+                ],
+            ),
         ],
     )
 
@@ -582,6 +635,20 @@ def build_add_camera_modal():
                         children=[
                             dcc.Input(id="add-camera-source-url", type="text", placeholder=" "),
                             html.Label("Source URL (ex: cam1_day.mp4)", htmlFor="add-camera-source-url"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-camera-lat", type="number", placeholder=" "),
+                            html.Label("Latitude", htmlFor="add-camera-lat"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-camera-lon", type="number", placeholder=" "),
+                            html.Label("Longitude", htmlFor="add-camera-lon"),
                         ],
                     ),
                     html.Div(
@@ -695,6 +762,20 @@ def build_edit_camera_modal():
                         children=[
                             dcc.Input(id="edit-camera-source-url", type="text", placeholder=" "),
                             html.Label("Source URL", htmlFor="edit-camera-source-url"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-camera-lat", type="number", placeholder=" "),
+                            html.Label("Latitude", htmlFor="edit-camera-lat"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-camera-lon", type="number", placeholder=" "),
+                            html.Label("Longitude", htmlFor="edit-camera-lon"),
                         ],
                     ),
                     html.Div(

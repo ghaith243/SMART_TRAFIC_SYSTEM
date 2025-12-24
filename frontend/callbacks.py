@@ -4,6 +4,7 @@ import time
 import requests
 
 import dash
+import plotly.graph_objects as go
 from dash import callback, ctx, dcc, html
 from dash.dependencies import Input, Output, State, ALL
 
@@ -235,6 +236,235 @@ def redirect_if_already_logged(pathname, token, role):
 )
 def update_user_welcome(username):
     return ""
+
+
+DEFAULT_MAP_CENTER = (36.8065, 10.1815)
+
+
+@callback(
+    Output("user-map", "figure"),
+    Output("user-cameras-store", "data"),
+    Input("user-map-interval", "n_intervals"),
+    Input("user-path-store", "data"),
+)
+def update_user_map(n_intervals, path_data):
+    cameras = []
+    edges = []
+
+    try:
+        cameras_resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=3)
+        cameras_resp.raise_for_status()
+        cameras = cameras_resp.json()
+    except Exception:
+        cameras = []
+
+    try:
+        edges_resp = requests.get(f"{API_INTERNAL_URL}/map/edges", timeout=3)
+        edges_resp.raise_for_status()
+        edges = edges_resp.json()
+    except Exception:
+        edges = []
+
+    fig = go.Figure()
+
+    edge_lats = []
+    edge_lons = []
+    for e in edges:
+        if e.get("from_lat") is None or e.get("from_lon") is None:
+            continue
+        if e.get("to_lat") is None or e.get("to_lon") is None:
+            continue
+        edge_lats.extend([e["from_lat"], e["to_lat"], None])
+        edge_lons.extend([e["from_lon"], e["to_lon"], None])
+
+    if edge_lats:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=edge_lats,
+                lon=edge_lons,
+                mode="lines",
+                line={"width": 2, "color": "#94a3b8"},
+                hoverinfo="skip",
+                name="Routes",
+            )
+        )
+
+    cam_lats = []
+    cam_lons = []
+    cam_text = []
+    cam_custom = []
+    for cam in cameras:
+        lat = cam.get("location_lat")
+        lon = cam.get("location_lon")
+        if lat is None or lon is None:
+            continue
+        cam_lats.append(lat)
+        cam_lons.append(lon)
+        cam_custom.append(cam.get("camera_code"))
+        cam_text.append(f"{cam.get('name') or cam.get('camera_code')}")
+
+    if cam_lats:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=cam_lats,
+                lon=cam_lons,
+                mode="markers+text",
+                marker={"size": 18, "color": "rgba(0,0,0,0)"},
+                text=["📷"] * len(cam_lats),
+                textfont={"size": 18, "color": "#1d4ed8"},
+                textposition="middle center",
+                hovertext=cam_text,
+                customdata=cam_custom,
+                hovertemplate="<b>%{hovertext}</b><extra></extra>",
+                name="Cameras",
+            )
+        )
+
+    if path_data and path_data.get("path"):
+        path_points = path_data.get("path") or []
+        path_lats = [p["latitude"] for p in path_points]
+        path_lons = [p["longitude"] for p in path_points]
+        if path_lats and path_lons:
+            fig.add_trace(
+                go.Scattermapbox(
+                    lat=path_lats,
+                    lon=path_lons,
+                    mode="lines+markers",
+                    line={"width": 4, "color": "#55AEE1"},
+                    marker={"size": 8, "color": "#1d4ed8"},
+                    name="Path",
+                )
+            )
+
+    if not fig.data:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=[DEFAULT_MAP_CENTER[0]],
+                lon=[DEFAULT_MAP_CENTER[1]],
+                mode="markers",
+                marker={"size": 1, "opacity": 0},
+                hoverinfo="skip",
+                showlegend=False,
+                name="Base",
+            )
+        )
+
+    center_lat = DEFAULT_MAP_CENTER[0]
+    center_lon = DEFAULT_MAP_CENTER[1]
+    if cam_lats:
+        center_lat = sum(cam_lats) / len(cam_lats)
+        center_lon = sum(cam_lons) / len(cam_lons)
+    elif edge_lats:
+        edge_lats_no_none = [v for v in edge_lats if v is not None]
+        edge_lons_no_none = [v for v in edge_lons if v is not None]
+        if edge_lats_no_none and edge_lons_no_none:
+            center_lat = sum(edge_lats_no_none) / len(edge_lats_no_none)
+            center_lon = sum(edge_lons_no_none) / len(edge_lons_no_none)
+
+    fig.update_layout(
+        mapbox={
+            "style": "open-street-map",
+            "center": {"lat": center_lat, "lon": center_lon},
+            "zoom": 12,
+        },
+        margin={"l": 0, "r": 0, "t": 0, "b": 0},
+        uirevision="user-map",
+        legend={"orientation": "h", "y": 0.01, "x": 0.01},
+    )
+
+    return fig, cameras
+
+
+@callback(
+    Output("user-camera-stream", "src"),
+    Output("user-camera-info", "children"),
+    Input("user-map", "clickData"),
+    State("user-cameras-store", "data"),
+)
+def update_user_camera_panel(click_data, cameras):
+    if not click_data or not cameras:
+        return dash.no_update, dash.no_update
+
+    point = click_data.get("points", [{}])[0]
+    camera_code = point.get("customdata")
+    if not camera_code:
+        return dash.no_update, dash.no_update
+
+    cam = next((c for c in cameras if c.get("camera_code") == camera_code), None)
+    if not cam:
+        return dash.no_update, dash.no_update
+
+    stream_url = f"{API_PUBLIC_URL}/cameras/{camera_code}/annotated-stream"
+    info = html.Div(
+        className="user-camera-metrics",
+        children=[
+            html.Div(f"Code: {camera_code}"),
+            html.Div(f"Route: {cam.get('route_id') or 'N/A'}"),
+            html.Div(f"Status: {'Active' if cam.get('is_active') else 'Inactive'}"),
+            html.Div(f"Vehicles: {cam.get('vehicle_count', 0)}"),
+            html.Div(f"Congestion: {cam.get('congestion_level', 'N/A')}"),
+            html.Div(f"Avg speed: {cam.get('avg_speed_kmh', 0.0)} km/h"),
+        ],
+    )
+    return stream_url, info
+
+
+@callback(
+    Output("path-start-node", "options"),
+    Output("path-end-node", "options"),
+    Input("user-map-interval", "n_intervals"),
+)
+def load_path_nodes(_):
+    options = []
+    try:
+        resp = requests.get(f"{API_INTERNAL_URL}/map/nodes", timeout=3)
+        resp.raise_for_status()
+        nodes = resp.json()
+        options = [
+            {
+                "label": f"{n.get('code')} - {n.get('name') or n.get('code')}",
+                "value": n.get("id"),
+            }
+            for n in nodes
+        ]
+    except Exception:
+        options = []
+    return options, options
+
+
+@callback(
+    Output("user-path-store", "data"),
+    Output("path-result", "children"),
+    Input("path-find-btn", "n_clicks"),
+    State("path-start-node", "value"),
+    State("path-end-node", "value"),
+    prevent_initial_call=True,
+)
+def find_shortest_path(n_clicks, start_id, end_id):
+    if not n_clicks:
+        return dash.no_update, dash.no_update
+    if not start_id or not end_id:
+        return dash.no_update, "Please select both start and end nodes."
+    if start_id == end_id:
+        return dash.no_update, "Start and end nodes must be different."
+
+    try:
+        resp = requests.post(
+            f"{API_INTERNAL_URL}/map/path",
+            json={"start_node_id": start_id, "end_node_id": end_id},
+            timeout=5,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as e:
+        return dash.no_update, f"Path error: {e}"
+
+    if not data.get("path"):
+        return data, data.get("message") or "No path found."
+
+    length_m = data.get("total_length_m", 0.0)
+    total_cost = data.get("total_cost", 0.0)
+    return data, f"Distance: {length_m} m | Cost: {total_cost}"
 
 
 def is_valid_email(value: str) -> bool:
@@ -1097,6 +1327,8 @@ def toggle_add_camera_modal(open_n, close_n, cancel_n, confirm_n):
     Output("edit-camera-route-id", "value"),
     Output("edit-camera-source-type", "value"),
     Output("edit-camera-source-url", "value"),
+    Output("edit-camera-lat", "value"),
+    Output("edit-camera-lon", "value"),
     Output("edit-camera-active", "value"),
     Input({"type": "open-edit-camera-modal-btn", "index": ALL}, "n_clicks"),
     Input("close-edit-camera-modal-btn", "n_clicks"),
@@ -1111,7 +1343,7 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
     if isinstance(trig, dict) and trig.get("type") == "open-edit-camera-modal-btn":
         
         if triggered_value is None or not triggered_value:
-            return (dash.no_update,) * 7
+            return (dash.no_update,) * 9
 
         camera_code = trig.get("index")
         try:
@@ -1119,7 +1351,7 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
             resp.raise_for_status()
             cam = resp.json()
         except Exception:
-            return "modal-overlay", camera_code, "", "", None, "", None
+            return "modal-overlay", camera_code, "", "", None, "", None, None, None
 
         return (
             "modal-overlay",
@@ -1128,6 +1360,8 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
             cam.get("route_id") or "",
             cam.get("source_type") or None,
             cam.get("source_url") or "",
+            cam.get("location_lat"),
+            cam.get("location_lon"),
             cam.get("is_active") if cam.get("is_active") is not None else None,
         )
 
@@ -1137,9 +1371,9 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
         "cancel-edit-camera-modal-btn",
         "confirm-edit-camera-modal-btn",
     ) and triggered_value:
-        return "modal-overlay hidden", "", "", "", None, "", None
+        return "modal-overlay hidden", "", "", "", None, "", None, None, None
 
-    return (dash.no_update,) * 7
+    return (dash.no_update,) * 9
 
 
 # ---------- UPDATE / DELETE CAMERA ----------
@@ -1156,6 +1390,8 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
     State("edit-camera-route-id", "value"),
     State("edit-camera-source-type", "value"),
     State("edit-camera-source-url", "value"),
+    State("edit-camera-lat", "value"),
+    State("edit-camera-lon", "value"),
     State("edit-camera-active", "value"),
     prevent_initial_call=True,
 )
@@ -1166,6 +1402,8 @@ def cameras_update_delete_actions(
     route_id,
     source_type,
     source_url,
+    location_lat,
+    location_lon,
     is_active,
 ):
     trig = ctx.triggered_id
@@ -1185,6 +1423,12 @@ def cameras_update_delete_actions(
             payload["source_type"] = source_type
         if source_url not in (None, "", " "):
             payload["source_url"] = source_url
+        lat_val = safe_float(location_lat)
+        lon_val = safe_float(location_lon)
+        if lat_val is not None:
+            payload["location_lat"] = lat_val
+        if lon_val is not None:
+            payload["location_lon"] = lon_val
         if is_active is not None:
             payload["is_active"] = bool(is_active)
 
@@ -1234,10 +1478,12 @@ def cameras_update_delete_actions(
     State("add-camera-route-id", "value"),
     State("add-camera-source-type", "value"),
     State("add-camera-source-url", "value"),
+    State("add-camera-lat", "value"),
+    State("add-camera-lon", "value"),
     State("add-camera-active", "value"),
     prevent_initial_call=True,
 )
-def create_camera(n, code, name, route_id, source_type, source_url, is_active):
+def create_camera(n, code, name, route_id, source_type, source_url, location_lat, location_lon, is_active):
     if not n:
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
@@ -1259,6 +1505,12 @@ def create_camera(n, code, name, route_id, source_type, source_url, is_active):
         "source_url": source_url,
         "is_active": bool(is_active),
     }
+    lat_val = safe_float(location_lat)
+    lon_val = safe_float(location_lon)
+    if lat_val is not None:
+        payload["location_lat"] = lat_val
+    if lon_val is not None:
+        payload["location_lon"] = lon_val
 
     ok = False
     err_detail = None

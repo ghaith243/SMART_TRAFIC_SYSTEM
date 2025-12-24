@@ -8,6 +8,13 @@ from .user_schema import (
     TokenData,
     AuthResponse,
 )
+from .map_schema import (
+    RoadNodeRead,
+    RoadEdgeRead,
+    PathRequest,
+    PathPoint,
+    PathResponse,
+)
 
 __all__ = [
     "RouteBase",
@@ -21,4 +28,9 @@ __all__ = [
     "UserRead",
     "TokenData",
     "AuthResponse",
+    "RoadNodeRead",
+    "RoadEdgeRead",
+    "PathRequest",
+    "PathPoint",
+    "PathResponse",
 ]
