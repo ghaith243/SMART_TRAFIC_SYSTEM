@@ -127,6 +127,7 @@ services:
     environment:
       API_INTERNAL_URL: http://backend:8000   
       API_PUBLIC_URL: http://localhost:8000
+      API_AUTH_URL: http://backend:8000
     ports:
       - "8050:8050"
 

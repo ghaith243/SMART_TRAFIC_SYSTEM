@@ -351,7 +351,7 @@ def build_signup_page():
                                     alt="Logo",
                                 ),
                             ),
-                            html.H1("Hello Admin, Ready to Get Started?"),
+                            html.H1(id="signup-title"),
                             html.Div(
                                 className="login-form",
                                 children=[
@@ -1490,6 +1490,16 @@ def set_active_user_link(pathname):
 
 
 @app.callback(
+    Output("signup-title", "children"),
+    Input("url", "pathname"),
+)
+def set_signup_title(pathname):
+    if (pathname or "").startswith("/admin"):
+        return "Hello Admin, Ready to Get Started?"
+    return "Hello, Ready to Get Started?"
+
+
+@app.callback(
     Output("admin-container", "style"),
     Output("page-login", "style"),
     Output("page-signup", "style"),
@@ -1607,9 +1617,7 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
             return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
         data = resp.json()
         token = data["token"]["access_token"]
-        role_resp = data["token"].get("role") or data["user"].get("role")
-        destination = data.get("destination") or ("/admin/routes" if role_resp == "admin" else "/user")
-        return token, data["user"]["username"], role_resp, "", destination
+        return None, None, None, "", "/login"
     except Exception as e:
         return dash.no_update, dash.no_update, dash.no_update, f"Signup error: {e}", dash.no_update
 
