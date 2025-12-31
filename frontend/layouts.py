@@ -1,5 +1,4 @@
 from dash import html, dcc
-import dash_leaflet as dl
 
 
 def build_top_navbar(app, logout_id="logout-btn"):
@@ -24,12 +23,12 @@ def build_top_navbar(app, logout_id="logout-btn"):
                         children=[
                             html.Button(
                                 className="top-navbar__icon-button",
-                                title="Settings",
+                                title="Logout",
                                 id=logout_id,
                                 children=html.Img(
                                     src=app.get_asset_url("icons/settings.svg"),
                                     className="top-navbar__icon-svg",
-                                    alt="Settings",
+                                    alt="Logout",
                                 ),
                             ),
                             html.Div(
@@ -161,7 +160,7 @@ def build_user_sidebar(app):
                                         className="nav-ico",
                                         alt="Home icon",
                                     ),
-                                    html.Span("Home", className="menu-label"),
+                                    html.Span("Map", className="menu-label"),
                                 ],
                             ),
                         ),
@@ -191,7 +190,7 @@ def build_login_page(app):
                                     alt="Logo",
                                 ),
                             ),
-                            html.H1("Nice to see you again"),
+                            html.H1(id="login-title", children="Nice to see you again"),
                             html.Div(
                                 className="login-form",
                                 children=[
@@ -226,16 +225,6 @@ def build_login_page(app):
                                                     ),
                                                 ],
                                             )
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-options",
-                                        children=[
-                                            html.A(
-                                                "Forgot password?",
-                                                className="forgot-password",
-                                                href="#",
-                                            ),
                                         ],
                                     ),
                                     html.Span(id="login-error", className="errorMsg"),
@@ -293,6 +282,8 @@ def build_login_page(app):
                                 children=[
                                     "Don't have an account? ",
                                     dcc.Link("Sign up now", href="/signup"),
+                                    html.Br(),
+                                    dcc.Link("Admin login", href="/admin/login"),
                                 ],
                             ),
                         ],
@@ -409,47 +400,6 @@ def build_signup_page(app):
                                     ),
                                 ],
                             ),
-                            html.Div(
-                                style={
-                                    "position": "relative",
-                                    "marginTop": "1.5rem",
-                                    "marginBottom": "1.5rem",
-                                    "display": "flex",
-                                    "alignItems": "center",
-                                    "justifyContent": "center",
-                                },
-                                children=[
-                                    html.Div(
-                                        style={
-                                            "position": "absolute",
-                                            "top": 0,
-                                            "right": 0,
-                                            "bottom": 0,
-                                            "left": 0,
-                                            "display": "flex",
-                                            "alignItems": "center",
-                                        },
-                                        children=html.Div(
-                                            style={
-                                                "width": "100%",
-                                                "borderTop": "1px solid rgb(229 231 235)",
-                                            }
-                                        ),
-                                    ),
-                                    html.Div(
-                                        "or",
-                                        style={
-                                            "position": "relative",
-                                            "paddingLeft": "1rem",
-                                            "paddingRight": "1rem",
-                                            "fontSize": "0.75rem",
-                                            "lineHeight": "1rem",
-                                            "color": "rgb(107 114 128)",
-                                            "backgroundColor": "rgb(255 255 255)",
-                                        },
-                                    ),
-                                ],
-                            ),
                             html.P(
                                 className="signup-text",
                                 children=[
@@ -465,78 +415,90 @@ def build_signup_page(app):
     )
 
 
-def build_user_page():
+# =========================
+# USER HOME = MAP + STREAM
+# =========================
+def build_user_page(app):
     return html.Div(
-        className="user-page",
+        className="user-map-page",
         children=[
-            dcc.Interval(id="user-map-interval", interval=5000, n_intervals=0),
-            dcc.Store(id="user-cameras-store"),
-            dcc.Store(id="user-path-store"),
             html.Div(
-                className="user-map-layout",
+                className="user-map-toolbar",
                 children=[
                     html.Div(
-                        className="user-map-card",
+                        className="user-map-search",
                         children=[
-                            html.H2("Traffic Map", className="user-title"),
-                            dl.Map(
-                                id="user-map",
-                                center=(36.8065, 10.1815),
-                                zoom=12,
-                                style={"height": "520px", "width": "100%"},
-                                children=[
-                                    dl.TileLayer(),
-                                    dl.LayerGroup(id="user-map-layer"),
-                                ],
+                            dcc.Input(
+                                id="user-location-search",
+                                type="text",
+                                placeholder="Search location (ex: Tunis, Avenue Habib Bourguiba...)",
+                                className="user-map-search-input",
                             ),
+                            html.Button(
+                                "Search",
+                                id="user-location-search-btn",
+                                className="user-map-search-btn",
+                                type="button",
+                            ),
+                            html.Span(id="user-location-search-error", className="user-map-search-error"),
                         ],
                     ),
-                    html.Div(
-                        className="user-info-card",
-                        children=[
-                            html.H3("Camera Details", className="user-info-title"),
-                            html.Img(id="user-camera-stream", className="user-camera-stream"),
-                            html.Div(
-                                id="user-camera-info",
-                                className="user-camera-info",
-                                children="Click a camera marker to view the live feed and metrics.",
-                            ),
-                        ],
+                    html.Button(
+                        "Fullscreen",
+                        id="user-map-fullscreen-btn",
+                        className="user-map-fullscreen-btn",
+                        type="button",
                     ),
                 ],
             ),
             html.Div(
-                className="user-path-card",
+                className="user-map-grid",
                 children=[
-                    html.H3("Shortest Path (A*)", className="user-info-title"),
                     html.Div(
-                        className="user-path-controls",
+                        id="user-map-wrapper",
+                        className="user-map-wrapper",
                         children=[
-                            dcc.Dropdown(
-                                id="path-start-node",
-                                placeholder="Start node",
-                                clearable=False,
+                            dcc.Graph(
+                                id="user-map",
+                                className="user-map-graph",
+                                style={"height": "100%"},
+                                config={
+                                    "displayModeBar": False,
+                                    "scrollZoom": True,
+                                },
+                            )
+                        ],
+                    ),
+                    html.Div(
+                        className="user-stream-panel",
+                        children=[
+                            html.Div(
+                                className="user-stream-header",
+                                children=[
+                                    html.H3(id="selected-camera-title", children="Select a camera"),
+                                ],
                             ),
-                            dcc.Dropdown(
-                                id="path-end-node",
-                                placeholder="End node",
-                                clearable=False,
+                            html.Img(
+                                id="selected-camera-stream",
+                                src="",
+                                className="user-stream-video",
+                                style={"display": "none"},
+                                alt="camera stream",
                             ),
-                            html.Button(
-                                "Find Path",
-                                id="path-find-btn",
-                                className="btn-btn btn-btn-primary",
-                                type="button",
+                            html.Div(
+                                id="selected-camera-meta",
+                                className="user-stream-meta",
+                                children="Click on a camera marker to view the detection stream.",
                             ),
                         ],
                     ),
-                    html.Div(id="path-result", className="user-path-result"),
                 ],
             ),
         ],
     )
 
 
+# ======= EXISTING ADMIN PAGES (unchanged) =======
 def build_cameras_page():
     return html.Div(
         className="container",
@@ -641,20 +603,6 @@ def build_add_camera_modal():
                         children=[
                             dcc.Input(id="add-camera-source-url", type="text", placeholder=" "),
                             html.Label("Source URL (ex: cam1_day.mp4)", htmlFor="add-camera-source-url"),
-                        ],
-                    ),
-                    html.Div(
-                        className="form-group",
-                        children=[
-                            dcc.Input(id="add-camera-lat", type="number", placeholder=" "),
-                            html.Label("Latitude", htmlFor="add-camera-lat"),
-                        ],
-                    ),
-                    html.Div(
-                        className="form-group",
-                        children=[
-                            dcc.Input(id="add-camera-lon", type="number", placeholder=" "),
-                            html.Label("Longitude", htmlFor="add-camera-lon"),
                         ],
                     ),
                     html.Div(
@@ -768,20 +716,6 @@ def build_edit_camera_modal():
                         children=[
                             dcc.Input(id="edit-camera-source-url", type="text", placeholder=" "),
                             html.Label("Source URL", htmlFor="edit-camera-source-url"),
-                        ],
-                    ),
-                    html.Div(
-                        className="form-group",
-                        children=[
-                            dcc.Input(id="edit-camera-lat", type="number", placeholder=" "),
-                            html.Label("Latitude", htmlFor="edit-camera-lat"),
-                        ],
-                    ),
-                    html.Div(
-                        className="form-group",
-                        children=[
-                            dcc.Input(id="edit-camera-lon", type="number", placeholder=" "),
-                            html.Label("Longitude", htmlFor="edit-camera-lon"),
                         ],
                     ),
                     html.Div(
@@ -968,6 +902,7 @@ def build_cameras_feedback_modal():
 
 
 def build_routes_page(app):
+    # (inchangé: ton admin routes)
     return html.Div(
         className="container",
         children=[
@@ -1234,10 +1169,15 @@ def build_layout(app):
     return html.Div(
         className="app-root",
         children=[
+            # SPA: PAS de refresh
             dcc.Location(id="url", refresh=False),
+
+            # Stores auth
             dcc.Store(id="auth-token", storage_type="local"),
             dcc.Store(id="auth-username", storage_type="local"),
             dcc.Store(id="auth-role", storage_type="local"),
+
+            # Admin stores
             dcc.Store(id="current-page", data=1),
             dcc.Store(id="signup-msg-timer", data=0),
             dcc.Store(id="pending-delete-route-id"),
@@ -1248,6 +1188,16 @@ def build_layout(app):
             dcc.Interval(id="cameras-feedback-autoclose", interval=2500, n_intervals=0, disabled=True),
             html.Div(id="routes-action-done", style={"display": "none"}),
             html.Div(id="cameras-action-done", style={"display": "none"}),
+
+            # USER MAP stores
+            dcc.Store(id="user-map-center", data={"lat": 36.8065, "lon": 10.1815}),  # Tunis default
+            dcc.Store(id="user-map-zoom", data=12),
+            dcc.Store(id="user-map-fullscreen", data=False),
+            dcc.Store(id="selected-camera", data=None),
+            dcc.Store(id="cameras-cache", data=[]),
+            dcc.Interval(id="user-map-interval", interval=10 * 1000, n_intervals=0),
+
+            # ===== ADMIN CONTAINER =====
             html.Div(
                 id="admin-container",
                 children=[
@@ -1279,8 +1229,12 @@ def build_layout(app):
                     build_cameras_feedback_modal(),
                 ],
             ),
+
+            # ===== AUTH PAGES =====
             html.Div(id="page-login", children=build_login_page(app), style={"display": "none"}),
             html.Div(id="page-signup", children=build_signup_page(app), style={"display": "none"}),
+
+            # ===== USER CONTAINER =====
             html.Div(
                 id="user-container",
                 style={"display": "none"},
@@ -1294,7 +1248,9 @@ def build_layout(app):
                             html.Main(
                                 id="user-content",
                                 className="app-content",
-                                children=[html.Div(id="page-user-home", children=build_user_page())],
+                                children=[
+                                    html.Div(id="page-user-home", children=build_user_page(app))
+                                ],
                             ),
                         ],
                     ),

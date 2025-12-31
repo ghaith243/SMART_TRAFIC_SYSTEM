@@ -1,4 +1,3 @@
-# /frontend/callbacks.py
 import math
 import re
 import time
@@ -6,9 +5,7 @@ import requests
 
 import dash
 import plotly.graph_objects as go
-import dash_leaflet as dl
 from dash import callback, ctx, dcc, html
-from dash import callback, ctx, html
 from dash.dependencies import Input, Output, State, ALL
 
 from config import API_AUTH_URL, API_INTERNAL_URL, API_PUBLIC_URL, PAGE_SIZE
@@ -252,10 +249,12 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
     State("url", "pathname"),
     prevent_initial_call=True,
 )
-def redirect_if_already_logged(pathname, token, role):
-    if pathname in ("/", "/login", "/signup", "/admin/signup") and token and role:
-        return "/admin/routes" if role == "admin" else "/user"
-    return dash.no_update
+def handle_logout(n_clicks_admin, n_clicks_user, pathname):
+    if not n_clicks_admin and not n_clicks_user:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    target = "/admin/login" if (pathname or "").startswith("/admin") else "/login"
+    return None, None, None, target
 
 
 @callback(
@@ -268,99 +267,167 @@ def update_user_welcome(username):
 
 DEFAULT_MAP_CENTER = (36.8065, 10.1815)
 
-
 @callback(
-    Output("user-map-layer", "children"),
+    Output("user-map", "figure"),
     Output("user-cameras-store", "data"),
     Input("user-map-interval", "n_intervals"),
     Input("user-path-store", "data"),
+    Input("user-map-center", "data"),
+    Input("user-map-zoom", "data"),
+    Input("url", "pathname"),
 )
-def update_user_map_layer(n_intervals, path_data):
+def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
+    if not (pathname or "").startswith("/user"):
+        return dash.no_update, dash.no_update
+
     cameras = []
     edges = []
 
     try:
         cameras_resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=3)
         cameras_resp.raise_for_status()
-        cameras = cameras_resp.json()
+        cameras = cameras_resp.json() or []
     except Exception:
         cameras = []
 
     try:
         edges_resp = requests.get(f"{API_INTERNAL_URL}/map/edges", timeout=3)
         edges_resp.raise_for_status()
-        edges = edges_resp.json()
+        edges = edges_resp.json() or []
     except Exception:
         edges = []
 
-    children = []
+    fig = go.Figure()
+
+    # -------- edges (lines) --------
+    edge_lats, edge_lons = [], []
     for e in edges:
         if e.get("from_lat") is None or e.get("from_lon") is None:
             continue
         if e.get("to_lat") is None or e.get("to_lon") is None:
             continue
-        children.append(
-            dl.Polyline(
-                positions=[
-                    [e["from_lat"], e["from_lon"]],
-                    [e["to_lat"], e["to_lon"]],
-                ],
-                color="#94a3b8",
-                weight=3,
-                opacity=0.8,
+        edge_lats.extend([e["from_lat"], e["to_lat"], None])
+        edge_lons.extend([e["from_lon"], e["to_lon"], None])
+
+    if edge_lats:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=edge_lats,
+                lon=edge_lons,
+                mode="lines",
+                line={"width": 2, "color": "#94a3b8"},
+                hoverinfo="skip",
+                name="Routes",
             )
         )
 
-    if path_data and path_data.get("path"):
-        path_points = path_data.get("path") or []
-        path_positions = [[p["latitude"], p["longitude"]] for p in path_points]
-        if path_positions:
-            children.append(
-                dl.Polyline(
-                    positions=path_positions,
-                    color="#55AEE1",
-                    weight=5,
-                    opacity=0.9,
-                )
-            )
-
-    camera_icon = {
-        "iconUrl": "/assets/icons/camera-marker.svg",
-        "iconSize": [26, 26],
-        "iconAnchor": [13, 13],
-    }
-
+    # -------- cameras (icons) --------
+    cam_lats, cam_lons, cam_text, cam_custom = [], [], [], []
     for cam in cameras:
         lat = cam.get("location_lat")
         lon = cam.get("location_lon")
         if lat is None or lon is None:
             continue
-        camera_code = cam.get("camera_code")
-        children.append(
-            dl.Marker(
-                id={"type": "user-camera-marker", "index": camera_code},
-                position=[lat, lon],
-                icon=camera_icon,
+        cam_lats.append(lat)
+        cam_lons.append(lon)
+        cam_custom.append(cam.get("camera_code"))
+        cam_text.append(f"{cam.get('name') or cam.get('camera_code')}")
+
+    if cam_lats:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=cam_lats,
+                lon=cam_lons,
+                mode="markers+text",
+                marker={"size": 18, "color": "rgba(0,0,0,0)"},
+                text=["📷"] * len(cam_lats),
+                textfont={"size": 18, "color": "#1d4ed8"},
+                textposition="middle center",
+                hovertext=cam_text,
+                customdata=cam_custom,
+                hovertemplate="<b>%{hovertext}</b><extra></extra>",
+                name="Cameras",
             )
         )
 
-    return children, cameras
+    # -------- path overlay --------
+    if path_data and path_data.get("path"):
+        path_points = path_data.get("path") or []
+        path_lats = [p["latitude"] for p in path_points]
+        path_lons = [p["longitude"] for p in path_points]
+        if path_lats and path_lons:
+            fig.add_trace(
+                go.Scattermapbox(
+                    lat=path_lats,
+                    lon=path_lons,
+                    mode="lines+markers",
+                    line={"width": 4, "color": "#55AEE1"},
+                    marker={"size": 8, "color": "#1d4ed8"},
+                    name="Path",
+                )
+            )
+
+    # -------- center / zoom --------
+    zoom = float(zoom_store or 12)
+
+    # si user a fait une recherche -> on utilise center_store
+    if isinstance(center_store, dict) and center_store.get("lat") is not None and center_store.get("lon") is not None:
+        center_lat = float(center_store["lat"])
+        center_lon = float(center_store["lon"])
+    else:
+        # sinon centre auto (comme avant)
+        center_lat, center_lon = DEFAULT_MAP_CENTER
+        if cam_lats:
+            center_lat = sum(cam_lats) / len(cam_lats)
+            center_lon = sum(cam_lons) / len(cam_lons)
+        elif edge_lats:
+            edge_lats_no_none = [v for v in edge_lats if v is not None]
+            edge_lons_no_none = [v for v in edge_lons if v is not None]
+            if edge_lats_no_none and edge_lons_no_none:
+                center_lat = sum(edge_lats_no_none) / len(edge_lats_no_none)
+                center_lon = sum(edge_lons_no_none) / len(edge_lons_no_none)
+
+    # fallback trace si vide
+    if not fig.data:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=[center_lat],
+                lon=[center_lon],
+                mode="markers",
+                marker={"size": 1, "opacity": 0},
+                hoverinfo="skip",
+                showlegend=False,
+                name="Base",
+            )
+        )
+
+    fig.update_layout(
+        mapbox={
+            "style": "open-street-map",
+            "center": {"lat": center_lat, "lon": center_lon},
+            "zoom": zoom,
+        },
+        margin={"l": 0, "r": 0, "t": 0, "b": 0},
+        uirevision="user-map",
+        legend={"orientation": "h", "y": 0.01, "x": 0.01},
+        showlegend=False,
+    )
+
+    return fig, cameras
 
 
 @callback(
     Output("user-camera-stream", "src"),
     Output("user-camera-info", "children"),
-    Input({"type": "user-camera-marker", "index": ALL}, "n_clicks"),
+    Input("user-map", "clickData"),
     State("user-cameras-store", "data"),
 )
-def update_user_camera_panel(marker_clicks, cameras):
-    trig = ctx.triggered_id
-    if not isinstance(trig, dict) or not cameras:
-        return dash.no_update, dash.no_update
-    if trig.get("type") != "user-camera-marker":
+def update_user_camera_panel(click_data, cameras):
+    if not click_data or not cameras:
         return dash.no_update, dash.no_update
 
-    camera_code = trig.get("index")
+    point = click_data.get("points", [{}])[0]
+    camera_code = point.get("customdata")
     if not camera_code:
         return dash.no_update, dash.no_update
 
@@ -375,9 +442,6 @@ def update_user_camera_panel(marker_clicks, cameras):
             html.Div(f"Code: {camera_code}"),
             html.Div(f"Route: {cam.get('route_id') or 'N/A'}"),
             html.Div(f"Status: {'Active' if cam.get('is_active') else 'Inactive'}"),
-            html.Div(f"Vehicles: {cam.get('vehicle_count', 0)}"),
-            html.Div(f"Congestion: {cam.get('congestion_level', 'N/A')}"),
-            html.Div(f"Avg speed: {cam.get('avg_speed_kmh', 0.0)} km/h"),
         ],
     )
     return stream_url, info
@@ -534,7 +598,103 @@ def hide_confirm_message(n_intervals, current_msg):
     if current_msg:
         return "", True
     return dash.no_update, True
+# =========================================================
+# USER MAP (IMPORTANT PART)
+# =========================================================
 
+@callback(
+    Output("user-map-center", "data", allow_duplicate=True),
+    Output("user-map-zoom", "data", allow_duplicate=True),
+    Output("user-location-search-error", "children"),
+    Output("user-location-search", "value"),
+    Input("user-location-search-btn", "n_clicks"),
+    State("user-location-search", "value"),
+    prevent_initial_call=True,
+)
+def search_location_on_map(n_clicks, query):
+    if not n_clicks:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    if not query or not query.strip():
+        return dash.no_update, dash.no_update, "Type a location first.", dash.no_update
+
+    try:
+        url = "https://nominatim.openstreetmap.org/search"
+        params = {"format": "json", "q": query.strip(), "limit": 1}
+        headers = {"User-Agent": "smart-traffic-system/1.0 (dash)"}
+        r = requests.get(url, params=params, headers=headers, timeout=10)
+        r.raise_for_status()
+        data = r.json() or []
+        if not data:
+            return dash.no_update, dash.no_update, "Location not found.", dash.no_update
+
+        lat = float(data[0]["lat"])
+        lon = float(data[0]["lon"])
+        return {"lat": lat, "lon": lon}, 14, "", query
+
+    except Exception as e:
+        return dash.no_update, dash.no_update, f"Geocoding error: {e}", dash.no_update
+
+
+@callback(
+    Output("user-map-wrapper", "className"),
+    Output("user-map-fullscreen", "data"),
+    Output("user-map-fullscreen-btn", "children"),
+    Input("user-map-fullscreen-btn", "n_clicks"),
+    State("user-map-fullscreen", "data"),
+    prevent_initial_call=True,
+)
+def toggle_user_map_fullscreen(n_clicks, is_full):
+    is_full = bool(is_full)
+    new_state = not is_full
+    cls = "user-map-wrapper fullscreen" if new_state else "user-map-wrapper"
+    label = "Exit Fullscreen" if new_state else "Fullscreen"
+    return cls, new_state, label
+
+
+@callback(
+    Output("selected-camera", "data", allow_duplicate=True),
+    Output("selected-camera-title", "children"),
+    # Output("selected-camera-stream", "src"),
+    # Output("selected-camera-stream", "style"),
+    Output("selected-camera-meta", "children"),
+    Input("user-map", "clickData"),
+    # State("cameras-cache", "data"),
+    prevent_initial_call=True,
+)
+def select_camera_from_map(click_data, cameras_cache):
+    if not click_data or "points" not in click_data or not click_data["points"]:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    point = click_data["points"][0]
+    cd = point.get("customdata") or {}
+    code = cd.get("camera_code") or ""
+    if not code:
+        return dash.no_update, "Select a camera", "", {"display": "none"}, "No camera code."
+
+    # find full cam object from cache (optional)
+    cam_obj = None
+    for c in (cameras_cache or []):
+        c_code = c.get("camera_code") or c.get("code")
+        if c_code == code:
+            cam_obj = c
+            break
+
+    name = (cam_obj or {}).get("name") or cd.get("name") or code
+    route_id = (cam_obj or {}).get("route_id") or cd.get("route_id") or "N/A"
+    is_active = (cam_obj or {}).get("is_active")
+    status = "Active" if is_active else "Inactive"
+    congestion = (cam_obj or {}).get("congestion_level")
+    vehicle_count = (cam_obj or {}).get("vehicle_count")
+
+    meta = f"Route: {route_id} | Status: {status}"
+    if congestion is not None:
+        meta += f" | Congestion: {congestion}"
+    if vehicle_count is not None:
+        meta += f" | Vehicles: {vehicle_count}"
+
+    stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream"
+    return {"camera_code": code}, f"{name} ({code})", stream_url, {"display": "block"}, meta
 
 # =========================
 #   HELPERS

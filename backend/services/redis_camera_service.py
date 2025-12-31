@@ -3,13 +3,14 @@
 import json
 from datetime import datetime
 from typing import Optional, Any, Dict
+from datetime import datetime, timezone
 
 import redis
 
 from ..config.settings import REDIS_URL
 from ..schemas.camera_schemas import CameraFrame
 
-TTL_SECONDS = 60
+TTL_SECONDS = 120
 
 # Client JSON (strings)
 redis_client = redis.from_url(REDIS_URL, decode_responses=True)
@@ -45,19 +46,21 @@ def _model_to_dict(model: Any) -> Dict[str, Any]:
 
 def _parse_iso_datetime(ts: Any) -> datetime:
     if isinstance(ts, datetime):
-        return ts
+        # si naive => on considère UTC
+        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
     if not ts:
-        return datetime.utcnow()
+        return datetime.now(timezone.utc)
 
     if isinstance(ts, str):
-        # support "Z"
         s = ts.replace("Z", "+00:00")
         try:
-            return datetime.fromisoformat(s)
+            dt = datetime.fromisoformat(s)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
         except Exception:
-            return datetime.utcnow()
+            return datetime.now(timezone.utc)
 
-    return datetime.utcnow()
+    return datetime.now(timezone.utc)
 
 
 def _build_camera_frame(data: Dict[str, Any]) -> Optional[CameraFrame]:
@@ -139,3 +142,34 @@ def get_latest_frame(camera_code: str) -> Optional[CameraFrame]:
         return None
 
     return _build_camera_frame(data)
+
+def get_latest_frames_bulk(camera_codes: list[str]) -> dict[str, CameraFrame]:
+    """
+    Lire plusieurs frames en 1 seule requête Redis (MGET).
+    Retourne dict {camera_code: CameraFrame}
+    """
+    if not camera_codes:
+        return {}
+
+    keys = [_frame_key(code) for code in camera_codes]
+
+    try:
+        raws = redis_client.mget(keys)
+    except Exception as e:
+        print(f"[REDIS] Error bulk reading frames: {e}")
+        return {}
+
+    out: dict[str, CameraFrame] = {}
+    for code, raw in zip(camera_codes, raws):
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except Exception:
+            continue
+
+        frame = _build_camera_frame(data)
+        if frame:
+            out[code] = frame
+
+    return out

@@ -1,7 +1,7 @@
 # backend/api/cameras.py
 import asyncio
-import numpy as np
-import cv2
+import base64
+
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,25 +13,31 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Camera, Route, TrafficMetric, VehicleDetection
 from ..schemas.camera_schemas import CameraCreate, CameraUpdate, CameraResponse, CameraFrame
-from ..services.redis_camera_service import get_latest_frame, get_latest_annotated_jpeg
+from ..services.redis_camera_service import (
+    get_latest_frame,
+    get_latest_frames_bulk,
+    get_latest_annotated_jpeg,
+)
 from ..messaging.rabbitmq_camera import publish_camera_command
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
+BLANK_JPG = base64.b64decode(
+    b"/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAAIAAgDAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAL/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCkA//Z"
+)
 
 # =========================
 # MJPEG annotated stream (YOLO)
 # =========================
 async def mjpeg_generator(camera_code: str):
-    blank = np.zeros((480, 640, 3), dtype=np.uint8)
-    ok, b = cv2.imencode(".jpg", blank)
-    blank_jpg = b.tobytes() if ok else b""
-
     while True:
-        jpg = get_latest_annotated_jpeg(camera_code) or blank_jpg
-        yield (b"--frame\r\n"
-               b"Content-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n")
+        jpg = get_latest_annotated_jpeg(camera_code) or BLANK_JPG
+        yield (
+            b"--frame\r\n"
+            b"Content-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+        )
         await asyncio.sleep(0.05)
+
 
 @router.get("/{camera_code}/annotated-stream")
 def annotated_stream(camera_code: str):
@@ -47,10 +53,13 @@ def annotated_stream(camera_code: str):
 @router.get("/", response_model=List[CameraResponse])
 def list_cameras(db: Session = Depends(get_db)):
     cameras = db.query(Camera).order_by(Camera.id).all()
-    result: List[CameraResponse] = []
 
+    codes = [c.camera_code for c in cameras]
+    frames = get_latest_frames_bulk(codes)
+
+    result: List[CameraResponse] = []
     for camera in cameras:
-        frame = get_latest_frame(camera.camera_code)
+        frame = frames.get(camera.camera_code)
 
         result.append(
             CameraResponse(
@@ -68,7 +77,6 @@ def list_cameras(db: Session = Depends(get_db)):
                 avg_speed_kmh=frame.avg_speed_kmh if frame else 0.0,
             )
         )
-
     return result
 
 

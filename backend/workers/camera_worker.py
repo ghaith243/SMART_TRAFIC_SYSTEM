@@ -18,6 +18,13 @@ from ..analysis.metrics_builder import build_metric_and_detections, compute_cong
 from ..schemas.camera_schemas import CameraFrame
 from ..services.redis_camera_service import store_latest_frame, store_latest_annotated_jpeg
 
+# --- camera config cache ---
+CAMERA_CONFIG: Dict[str, Dict[str, Any]] = {}  # code -> {route_id,camera_id,source_type,source_url,is_active}
+
+# --- DB write throttling ---
+DB_WRITE_EVERY_SEC = float(os.getenv("DB_WRITE_EVERY_SEC", "1.0"))
+LAST_DB_WRITE: Dict[str, float] = {}
+
 # -------------------------
 # Globals (shared state)
 # -------------------------
@@ -44,7 +51,10 @@ ROAD_MASK_CACHE: Dict[Tuple[str, int, int], np.ndarray] = {}
 # -------------------------
 # YOLO detector
 # -------------------------
-YOLO_MODEL_PATH = os.getenv("YOLO_MODEL_PATH", "/app/models/yolov8s.pt")
+YOLO_MODEL_PATH = os.getenv("YOLO_MODEL_PATH", "yolov8s.pt")
+if YOLO_MODEL_PATH.startswith("/") and not Path(YOLO_MODEL_PATH).exists():
+
+    YOLO_MODEL_PATH = "yolov8s.pt"
 
 DETECTOR = YoloVehicleDetector(
     model_path=YOLO_MODEL_PATH,
@@ -132,22 +142,41 @@ def get_capture_for_camera(camera_code: str, resolved_source: str) -> cv2.VideoC
 
 
 def refresh_live_cameras_from_db():
-    """
-    Fix CRUD: on remplace le set (retire cam désactivées/supprimées)
-    + nettoyage captures & caches.
-    """
     db = SessionLocal()
     try:
-        rows = db.query(Camera.camera_code).filter(Camera.is_active == True).all()
+        rows = (
+            db.query(
+                Camera.camera_code,
+                Camera.route_id,
+                Camera.id,
+                Camera.source_type,
+                Camera.source_url,
+                Camera.is_active,
+            )
+            .all()
+        )
     finally:
         db.close()
 
     with LOCK:
-        active = {code for (code,) in rows}
+        CAMERA_CONFIG.clear()
+
+        active = set()
+        for code, route_id, camera_id, source_type, source_url, is_active in rows:
+            CAMERA_CONFIG[code] = {
+                "route_id": route_id,
+                "camera_id": camera_id,
+                "source_type": source_type,
+                "source_url": source_url,
+                "is_active": bool(is_active),
+            }
+            if is_active:
+                active.add(code)
 
         LIVE_CAMERAS.clear()
         LIVE_CAMERAS.update(active)
 
+        # cleanup captures
         for code in list(CAPTURES.keys()):
             if code not in active:
                 try:
@@ -157,6 +186,7 @@ def refresh_live_cameras_from_db():
                 CAPTURES.pop(code, None)
                 CAPTURE_SOURCES.pop(code, None)
 
+        # cleanup smoothing and caches
         for code in list(HISTORY.keys()):
             if code not in active:
                 HISTORY.pop(code, None)
@@ -165,6 +195,11 @@ def refresh_live_cameras_from_db():
             cam_code, _, _ = key
             if cam_code not in active:
                 ROAD_MASK_CACHE.pop(key, None)
+
+        # cleanup DB timers
+        for code in list(LAST_DB_WRITE.keys()):
+            if code not in active:
+                LAST_DB_WRITE.pop(code, None)
 
 
 def get_road_mask(camera_code: str, frame) -> np.ndarray:
@@ -230,29 +265,17 @@ def occupancy_ratio_on_road(detections: List[Dict[str, Any]], road_mask: np.ndar
 
 
 def process_camera_once(camera_code: str):
-    # ✅ Fix CRUD: relire config caméra à chaque tick
-    db = SessionLocal()
-    try:
-        row = (
-            db.query(
-                Camera.route_id,
-                Camera.id,
-                Camera.source_type,
-                Camera.source_url,
-                Camera.is_active,
-            )
-            .filter(Camera.camera_code == camera_code)
-            .first()
-        )
-    finally:
-        db.close()
+    # thread-safe read of cached config
+    with LOCK:
+        cfg = CAMERA_CONFIG.get(camera_code)
 
-    if not row:
+    if not cfg or not cfg.get("is_active"):
         return
 
-    route_id, camera_id, source_type, source_url, is_active = row
-    if not is_active:
-        return
+    route_id = cfg["route_id"]
+    camera_id = cfg["camera_id"]
+    source_type = cfg["source_type"]
+    source_url = cfg["source_url"]
 
     resolved = _resolve_source(source_type, source_url)
     cap = get_capture_for_camera(camera_code, resolved_source=resolved)
@@ -270,25 +293,26 @@ def process_camera_once(camera_code: str):
     # 1) Road ROI
     road_mask = get_road_mask(camera_code, frame)
 
-    # 2) YOLO detections + filtre route
+    # 2) YOLO detections + filter road
     detections = DETECTOR.detect_vehicles(frame)
     detections = filter_detections_to_road(detections, road_mask)
 
-    # 3) Occupancy sur route (surface unique)
+    # 3) Occupancy on road
     occ = occupancy_ratio_on_road(detections, road_mask)
 
-    # 4) Lissage (count + occ)
+    # 4) Smoothing (count + occ)
     hist = HISTORY.setdefault(camera_code, deque(maxlen=SMOOTH_WINDOW))
     hist.append((len(detections), occ))
 
     avg_count = sum(c for c, _ in hist) / len(hist)
     avg_occ = sum(o for _, o in hist) / len(hist)
 
-    # ✅ congestion calculée sur valeurs lissées
-    congestion_level, congestion_score = compute_congestion_level(int(round(avg_count)), avg_occ)
+    congestion_level, congestion_score = compute_congestion_level(
+        int(round(avg_count)),
+        avg_occ,
+    )
 
-    vehicle_count = len(detections)  # affichage des bbox réelles
-
+    vehicle_count = len(detections)
     annotated = draw_detections(frame, detections, vehicle_count, congestion_level)
 
     ok_jpg, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
@@ -298,40 +322,51 @@ def process_camera_once(camera_code: str):
     processing_time = time.time() - start_t
     timestamp = datetime.utcnow()
 
-    # --- REALTIME: si YOLO est plus lent que la vidéo, on saute des frames ---
+    # --- realtime catch-up ---
     fps_src = cap.get(cv2.CAP_PROP_FPS)
     if not fps_src or fps_src <= 1:
         fps_src = 25.0
-
     target_dt = 1.0 / float(fps_src)
 
-    # si le traitement prend plus de temps qu'une frame, on rattrape en sautant
     if processing_time > target_dt:
         frames_to_skip = int(processing_time / target_dt)
         for _ in range(frames_to_skip):
             cap.grab()
 
+    # --- DB throttle ---
+    now_sec = time.time()
+    last_write = LAST_DB_WRITE.get(camera_code, 0.0)
+    should_write_db = (now_sec - last_write) >= DB_WRITE_EVERY_SEC
 
-    db = SessionLocal()
-    try:
-        metric, vd_list = build_metric_and_detections(
-            route_id=route_id,
-            camera_id=camera_id,
-            timestamp=timestamp,
-            detections=detections,
-            processing_time=processing_time,
-            occupancy_ratio=avg_occ,
-            vehicle_count_for_congestion=int(round(avg_count)),
-            congestion_level_override=congestion_level,
-            congestion_score_override=congestion_score,
-        )
-        db.add(metric)
-        for vd in vd_list:
-            db.add(vd)
-        db.commit()
-    finally:
-        db.close()
+    if should_write_db:
+        db = SessionLocal()
+        try:
+            # stocker les bbox seulement si trafic vraiment élevé
+            store_dets = congestion_level in ("high", "critical")
 
+            metric, vd_list = build_metric_and_detections(
+                route_id=route_id,
+                camera_id=camera_id,
+                timestamp=timestamp,
+                detections=detections,
+                processing_time=processing_time,
+                occupancy_ratio=avg_occ,
+                vehicle_count_for_congestion=int(round(avg_count)),
+                congestion_level_override=congestion_level,
+                congestion_score_override=congestion_score,
+                store_detections=store_dets,
+                max_detections_to_store=30,
+            )
+
+            db.add(metric)
+            for vd in vd_list:
+                db.add(vd)
+            db.commit()
+            LAST_DB_WRITE[camera_code] = now_sec
+        finally:
+            db.close()
+
+    # --- realtime payload to redis ---
     fps = cap.get(cv2.CAP_PROP_FPS)
     if not fps or fps <= 1:
         fps = 25.0
@@ -349,7 +384,10 @@ def process_camera_once(camera_code: str):
     )
 
     store_latest_frame(frame_payload)
-    print(f"[WORKER] OK {camera_code} vehicles={vehicle_count} occ={occ:.3f} avg_occ={avg_occ:.3f} cong={congestion_level}")
+    print(
+        f"[WORKER] OK {camera_code} vehicles={vehicle_count} occ={occ:.3f} "
+        f"avg_occ={avg_occ:.3f} cong={congestion_level}"
+    )
 
 
 def metrics_loop():

@@ -10,12 +10,12 @@ VEHICLE_CLASSES = {"car", "truck", "bus", "motorcycle"}
 class YoloVehicleDetector:
     def __init__(
         self,
-        model_path: str = "yolov8s.pt",   # ✅ YOLOv8s par défaut
+        model_path: str = "yolov8s.pt",
         conf: float = 0.25,
         iou: float = 0.5,
-        imgsz: int = 960,
+        imgsz: int = 640,          # ✅ plus rapide
         min_box_area: int = 900,
-        device: str = "cpu",
+        device: str = "auto",      # ✅ auto (cpu/gpu)
     ):
         self.model = YOLO(model_path)
         self.conf = float(conf)

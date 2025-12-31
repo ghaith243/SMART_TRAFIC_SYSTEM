@@ -1,0 +1,96 @@
+.user-map-page {
+  padding: 18px;
+}
+
+.user-map-toolbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.user-map-search {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.user-map-search-input {
+  width: 420px;
+  max-width: 75vw;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+}
+
+.user-map-search-btn,
+.user-map-fullscreen-btn {
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  cursor: pointer;
+  background: white;
+}
+
+.user-map-search-error {
+  color: #ef4444;
+  font-size: 0.9rem;
+}
+
+.user-map-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 14px;
+}
+
+.user-map-wrapper {
+  height: 560px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid #e5e7eb;
+  background: #0b1220;
+}
+
+.user-map-wrapper.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  height: 100vh;
+  width: 100vw;
+  border-radius: 0;
+}
+
+.user-map-graph,
+.user-map-wrapper .dash-graph,
+.user-map-wrapper .dash-graph > div {
+  height: 100% !important;
+}
+
+.user-stream-panel {
+  border: 1px solid #e5e7eb;
+  border-radius: 18px;
+  padding: 12px;
+  background: #fff;
+  height: 560px;
+  overflow: auto;
+}
+
+.user-stream-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.user-stream-video {
+  width: 100%;
+  border-radius: 14px;
+  margin-top: 10px;
+  border: 1px solid #e5e7eb;
+}
+
+.user-stream-meta {
+  margin-top: 10px;
+  color: #334155;
+}
