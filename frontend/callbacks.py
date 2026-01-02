@@ -2,10 +2,10 @@ import math
 import re
 import time
 import requests
+from urllib.parse import quote
 
 import dash
 import plotly.graph_objects as go
-import dash_leaflet as dl
 from dash import callback, ctx, dcc, html
 from dash.dependencies import Input, Output, State, ALL
 
@@ -239,16 +239,25 @@ def update_user_welcome(username):
     return ""
 
 
-DEFAULT_MAP_CENTER = (36.8065, 10.1815)
+DEFAULT_MAP_CENTER = (36.8090, 10.1590)
+CAMERA_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>"
+    "<rect x='4' y='10' width='18' height='12' rx='3' fill='#1D4ED8'/>"
+    "<circle cx='13' cy='16' r='4.5' fill='#E0F2FE'/>"
+    "<circle cx='13' cy='16' r='2.2' fill='#1D4ED8'/>"
+    "<path d='M22 12L28 9V23L22 20V12Z' fill='#3B82F6'/>"
+    "</svg>"
+)
+CAMERA_SVG_URI = f"data:image/svg+xml;utf8,{quote(CAMERA_SVG)}"
 
 
 @callback(
-    Output("user-map-layer", "children"),
+    Output("user-map", "figure"),
     Output("user-cameras-store", "data"),
     Input("user-map-interval", "n_intervals"),
     Input("user-path-store", "data"),
 )
-def update_user_map_layer(n_intervals, path_data):
+def update_user_map(n_intervals, path_data):
     cameras = []
     edges = []
 
@@ -266,74 +275,144 @@ def update_user_map_layer(n_intervals, path_data):
     except Exception:
         edges = []
 
-    children = []
+    fig = go.Figure()
+
+    edge_lats = []
+    edge_lons = []
     for e in edges:
         if e.get("from_lat") is None or e.get("from_lon") is None:
             continue
         if e.get("to_lat") is None or e.get("to_lon") is None:
             continue
-        children.append(
-            dl.Polyline(
-                positions=[
-                    [e["from_lat"], e["from_lon"]],
-                    [e["to_lat"], e["to_lon"]],
-                ],
-                color="#94a3b8",
-                weight=3,
-                opacity=0.8,
+        edge_lats.extend([e["from_lat"], e["to_lat"], None])
+        edge_lons.extend([e["from_lon"], e["to_lon"], None])
+
+    if edge_lats:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=edge_lats,
+                lon=edge_lons,
+                mode="lines",
+                line={"width": 2, "color": "#94a3b8"},
+                hoverinfo="skip",
+                name="Routes",
             )
         )
 
     if path_data and path_data.get("path"):
         path_points = path_data.get("path") or []
-        path_positions = [[p["latitude"], p["longitude"]] for p in path_points]
-        if path_positions:
-            children.append(
-                dl.Polyline(
-                    positions=path_positions,
-                    color="#55AEE1",
-                    weight=5,
-                    opacity=0.9,
+        path_lats = [p["latitude"] for p in path_points]
+        path_lons = [p["longitude"] for p in path_points]
+        if path_lats and path_lons:
+            fig.add_trace(
+                go.Scattermapbox(
+                    lat=path_lats,
+                    lon=path_lons,
+                    mode="lines+markers",
+                    line={"width": 4, "color": "#55AEE1"},
+                    marker={"size": 8, "color": "#1d4ed8"},
+                    name="Path",
                 )
             )
 
-    camera_icon = {
-        "iconUrl": "/assets/icons/camera-marker.svg",
-        "iconSize": [26, 26],
-        "iconAnchor": [13, 13],
-    }
-
+    cam_lats = []
+    cam_lons = []
+    cam_text = []
+    cam_custom = []
+    map_layers = []
+    delta = 0.0006
     for cam in cameras:
         lat = cam.get("location_lat")
         lon = cam.get("location_lon")
         if lat is None or lon is None:
             continue
+        cam_lats.append(lat)
+        cam_lons.append(lon)
         camera_code = cam.get("camera_code")
-        children.append(
-            dl.Marker(
-                id={"type": "user-camera-marker", "index": camera_code},
-                position=[lat, lon],
-                icon=camera_icon,
+        cam_custom.append(camera_code)
+        cam_text.append(f"{cam.get('name') or camera_code}")
+        map_layers.append(
+            {
+                "sourcetype": "image",
+                "source": CAMERA_SVG_URI,
+                "coordinates": [
+                    [lon - delta, lat + delta],
+                    [lon + delta, lat + delta],
+                    [lon + delta, lat - delta],
+                    [lon - delta, lat - delta],
+                ],
+                "opacity": 1,
+            }
+        )
+
+    center_lat = DEFAULT_MAP_CENTER[0]
+    center_lon = DEFAULT_MAP_CENTER[1]
+    zoom = 12
+
+    if cam_lats:
+        center_lat = sum(cam_lats) / len(cam_lats)
+        center_lon = sum(cam_lons) / len(cam_lons)
+    elif edge_lats:
+        edge_lats_no_none = [v for v in edge_lats if v is not None]
+        edge_lons_no_none = [v for v in edge_lons if v is not None]
+        if edge_lats_no_none and edge_lons_no_none:
+            center_lat = sum(edge_lats_no_none) / len(edge_lats_no_none)
+            center_lon = sum(edge_lons_no_none) / len(edge_lons_no_none)
+
+    if cam_lats:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=cam_lats,
+                lon=cam_lons,
+                mode="markers",
+                marker={"size": 20, "color": "rgba(0,0,0,0)"},
+                hovertext=cam_text,
+                customdata=cam_custom,
+                hovertemplate="<b>%{hovertext}</b><extra></extra>",
+                name="Cameras",
             )
         )
 
-    return children, cameras
+    if not fig.data:
+        fig.add_trace(
+            go.Scattermapbox(
+                lat=[DEFAULT_MAP_CENTER[0]],
+                lon=[DEFAULT_MAP_CENTER[1]],
+                mode="markers",
+                marker={"size": 1, "opacity": 0},
+                hoverinfo="skip",
+                showlegend=False,
+                name="Base",
+            )
+        )
+
+    fig.update_layout(
+        mapbox={
+            "style": "open-street-map",
+            "center": {"lat": center_lat, "lon": center_lon},
+            "zoom": zoom,
+            "layers": map_layers,
+        },
+        margin={"l": 0, "r": 0, "t": 0, "b": 0},
+        uirevision="user-map",
+        legend={"orientation": "h", "y": 0.01, "x": 0.01},
+    )
+
+    return fig, cameras
 
 
 @callback(
     Output("user-camera-stream", "src"),
     Output("user-camera-info", "children"),
-    Input({"type": "user-camera-marker", "index": ALL}, "n_clicks"),
+    Input("user-map", "clickData"),
     State("user-cameras-store", "data"),
 )
-def update_user_camera_panel(marker_clicks, cameras):
-    trig = ctx.triggered_id
-    if not isinstance(trig, dict) or not cameras:
-        return dash.no_update, dash.no_update
-    if trig.get("type") != "user-camera-marker":
+def update_user_camera_panel(click_data, cameras):
+    if not click_data or not cameras:
         return dash.no_update, dash.no_update
 
-    camera_code = trig.get("index")
+    point = click_data.get("points", [{}])[0]
+    camera_code = point.get("customdata")
     if not camera_code:
         return dash.no_update, dash.no_update
 

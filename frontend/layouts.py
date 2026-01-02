@@ -1,5 +1,4 @@
 from dash import html, dcc
-import dash_leaflet as dl
 
 
 def build_top_navbar(app, logout_id="logout-btn"):
@@ -479,15 +478,10 @@ def build_user_page():
                         className="user-map-card",
                         children=[
                             html.H2("Traffic Map", className="user-title"),
-                            dl.Map(
+                            dcc.Graph(
                                 id="user-map",
-                                center=(36.8065, 10.1815),
-                                zoom=12,
-                                style={"height": "520px", "width": "100%"},
-                                children=[
-                                    dl.TileLayer(),
-                                    dl.LayerGroup(id="user-map-layer"),
-                                ],
+                                config={"displayModeBar": False, "scrollZoom": True},
+                                style={"height": "520px"},
                             ),
                         ],
                     ),

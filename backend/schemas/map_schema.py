@@ -1,5 +1,5 @@
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RoadNodeRead(BaseModel):
@@ -41,3 +41,6 @@ class PathResponse(BaseModel):
     total_length_m: float
     total_cost: float
     message: str = ""
+    alternate_path: List[PathPoint] = Field(default_factory=list)
+    alternate_length_m: float = 0.0
+    alternate_cost: float = 0.0
