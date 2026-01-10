@@ -1,5 +1,6 @@
 import heapq
 import math
+import os
 from typing import Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,6 +11,10 @@ from ..database import get_db
 from .. import models, schemas
 
 router = APIRouter(prefix="/map", tags=["map"])
+
+CONGESTION_SCORE_WEIGHT = float(os.getenv("CONGESTION_SCORE_WEIGHT", "3.0"))
+VEHICLE_COUNT_WEIGHT = float(os.getenv("VEHICLE_COUNT_WEIGHT", "0.08"))
+MAX_VEHICLE_FACTOR = float(os.getenv("MAX_VEHICLE_FACTOR", "3.0"))
 
 
 def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -50,10 +55,12 @@ def _route_congestion_factors(db: Session) -> Dict[str, float]:
     factors: Dict[str, float] = {}
     for row in rows:
         if row.congestion_score is not None:
-            factor = 1.0 + max(0.0, float(row.congestion_score))
+            factor = 1.0 + max(0.0, float(row.congestion_score)) * CONGESTION_SCORE_WEIGHT
+        elif row.vehicle_count is not None:
+            factor = 1.0 + min(float(row.vehicle_count) * VEHICLE_COUNT_WEIGHT, MAX_VEHICLE_FACTOR)
         else:
             level = (row.congestion_level or "").lower()
-            factor = {"low": 1.0, "medium": 1.5, "high": 2.5}.get(level, 1.0)
+            factor = {"low": 1.0, "medium": 1.6, "high": 2.6, "critical": 3.2}.get(level, 1.0)
         factors[row.route_id] = factor
     return factors
 
@@ -100,7 +107,7 @@ def find_path(payload: schemas.PathRequest, db: Session = Depends(get_db)):
             detail="Start or end node not found",
         )
 
-    factors = _route_congestion_factors(db)
+    factors = _route_congestion_factors(db) if payload.use_congestion else {}
 
     graph: Dict[int, List[Tuple[int, float, str]]] = {}
     for e in edges:

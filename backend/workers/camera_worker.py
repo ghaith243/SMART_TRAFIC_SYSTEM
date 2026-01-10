@@ -1,4 +1,5 @@
 # backend/workers/camera_worker.py
+import math
 import os
 import threading
 import time
@@ -324,7 +325,7 @@ def process_camera_once(camera_code: str):
 
     # --- realtime catch-up ---
     fps_src = cap.get(cv2.CAP_PROP_FPS)
-    if not fps_src or fps_src <= 1:
+    if not fps_src or not math.isfinite(fps_src) or fps_src <= 1:
         fps_src = 25.0
     target_dt = 1.0 / float(fps_src)
 
@@ -363,12 +364,15 @@ def process_camera_once(camera_code: str):
                 db.add(vd)
             db.commit()
             LAST_DB_WRITE[camera_code] = now_sec
+        except Exception as e:
+            db.rollback()
+            print(f"[WORKER] DB error {camera_code}: {e}")
         finally:
             db.close()
 
     # --- realtime payload to redis ---
     fps = cap.get(cv2.CAP_PROP_FPS)
-    if not fps or fps <= 1:
+    if not fps or not math.isfinite(fps) or fps <= 1:
         fps = 25.0
 
     frame_payload = CameraFrame(

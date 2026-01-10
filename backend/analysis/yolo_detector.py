@@ -1,6 +1,8 @@
 # backend/analysis/yolo_detector.py
 from typing import List, Dict
+
 import cv2
+import torch
 from ultralytics import YOLO
 
 # Véhicules COCO (sans piétons). Ajoute "bicycle" si tu veux aussi les vélos.
@@ -22,6 +24,8 @@ class YoloVehicleDetector:
         self.iou = float(iou)
         self.imgsz = int(imgsz)
         self.min_box_area = int(min_box_area)
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = device
 
         # Récupération robuste des noms de classes (dict ou list)

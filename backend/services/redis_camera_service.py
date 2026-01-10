@@ -1,6 +1,7 @@
 # backend/services/redis_camera_service.py
 
 import json
+import math
 from datetime import datetime
 from typing import Optional, Any, Dict
 from datetime import datetime, timezone
@@ -63,9 +64,24 @@ def _parse_iso_datetime(ts: Any) -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _coerce_float(value: Any, default: float) -> float:
+    try:
+        fval = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(fval):
+        return default
+    return fval
+
+
 def _build_camera_frame(data: Dict[str, Any]) -> Optional[CameraFrame]:
     # normalise timestamp
     data["timestamp"] = _parse_iso_datetime(data.get("timestamp"))
+    data["vehicle_count"] = int(data.get("vehicle_count") or 0)
+    data["avg_speed_kmh"] = _coerce_float(data.get("avg_speed_kmh"), 0.0)
+    data["fps"] = _coerce_float(data.get("fps"), 25.0)
+    if not data.get("congestion_level"):
+        data["congestion_level"] = "N/A"
 
     try:
         # Pydantic v2
