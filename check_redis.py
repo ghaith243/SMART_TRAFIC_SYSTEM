@@ -1,10 +1,10 @@
 # check_redis.py
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
+import redis
 from backend.config.settings import REDIS_URL
 from backend.schemas.camera_schemas import CameraFrame
-import redis
 
 print(">>> check_redis.py starting")
 print("REDIS_URL =", REDIS_URL)
@@ -17,7 +17,7 @@ except Exception as e:
     raise SystemExit(1)
 
 pattern = "camera:frame:*"
-keys = r.keys(pattern)
+keys = list(r.scan_iter(match=pattern, count=100))
 print(f"Clés qui matchent '{pattern}':", keys)
 
 for k in keys:
@@ -27,8 +27,14 @@ for k in keys:
 
     try:
         data = json.loads(raw)
-        if isinstance(data.get("timestamp"), str):
-            data["timestamp"] = datetime.fromisoformat(data["timestamp"])
+        ts = data.get("timestamp")
+        if isinstance(ts, str):
+            ts = ts.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(ts)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            data["timestamp"] = dt
+
         frame = CameraFrame(**data)
         print("→ CameraFrame parsé:", frame)
     except Exception as e:

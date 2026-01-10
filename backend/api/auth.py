@@ -3,13 +3,14 @@ from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
-from ..utils import (
+from ..utils.security import (
     hash_password,
     verify_password,
     role_destination,
     create_access_token,
     decode_access_token,
 )
+
 
 router = APIRouter(
     prefix="/auth",
@@ -37,7 +38,7 @@ def signup(user_in: schemas.UserCreate, db: Session = Depends(get_db)):
         username=user_in.username,
         email=user_in.email,
         hashed_password=hash_password(user_in.password),
-        role=user_in.role or "user",
+        role= "user",
     )
     db.add(new_user)
     db.commit()

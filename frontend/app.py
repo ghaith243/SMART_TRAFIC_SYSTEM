@@ -2,11 +2,16 @@
 from flask import redirect
 
 from layouts import build_layout
+from dash import dcc
 
 app = dash.Dash(
     __name__,
     suppress_callback_exceptions=True,
+    external_stylesheets=[
+        "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
+    ],
 )
+
 
 server = app.server
 

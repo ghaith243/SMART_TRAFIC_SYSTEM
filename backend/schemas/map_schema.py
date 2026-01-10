@@ -28,6 +28,7 @@ class RoadEdgeRead(BaseModel):
 class PathRequest(BaseModel):
     start_node_id: int
     end_node_id: int
+    use_congestion: bool = True
 
 
 class PathPoint(BaseModel):

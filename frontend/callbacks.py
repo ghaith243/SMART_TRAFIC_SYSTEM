@@ -5,13 +5,22 @@ import requests
 from urllib.parse import quote
 
 import dash
-import plotly.graph_objects as go
+from dash import clientside_callback
+import dash_leaflet as dl
 from dash import callback, ctx, dcc, html
 from dash.dependencies import Input, Output, State, ALL
 
-from config import API_AUTH_URL, API_INTERNAL_URL, API_PUBLIC_URL, PAGE_SIZE
+from config import (
+    API_AUTH_URL,
+    API_INTERNAL_URL,
+    API_PUBLIC_URL,
+    PAGE_SIZE,
+)
 
-# ---------- CALLBACK : TOGGLE SIDEBAR ----------
+
+# =========================
+#   UI: SIDEBARS / NAV
+# =========================
 @callback(
     Output("side-nav", "className"),
     Output("sidebar-toggle-icon", "src"),
@@ -31,25 +40,6 @@ def toggle_sidebar(n_clicks):
 
 
 @callback(
-    Output("user-side-nav", "className"),
-    Output("user-sidebar-toggle-icon", "src"),
-    Output("user-app-shell", "className"),
-    Input("user-sidebar-toggle", "n_clicks"),
-)
-def toggle_user_sidebar(n_clicks):
-    if not n_clicks or n_clicks % 2 == 0:
-        sidebar_class = "side-nav active"
-        icon_src = "/assets/icons/Close.svg"
-        shell_class = "app-shell sidebar-open"
-    else:
-        sidebar_class = "side-nav"
-        icon_src = "/assets/icons/Menu.svg"
-        shell_class = "app-shell"
-    return sidebar_class, icon_src, shell_class
-
-
-# ---------- SWITCH PAGES (hide/show) ----------
-@callback(
     Output("page-routes", "style"),
     Output("page-cameras", "style"),
     Input("url", "pathname"),
@@ -60,7 +50,6 @@ def switch_admin_pages(pathname):
     return {"display": "block"}, {"display": "none"}
 
 
-# ---------- ACTIVE LINK ----------
 @callback(
     Output("nav-routes", "className"),
     Output("nav-cameras", "className"),
@@ -69,7 +58,6 @@ def switch_admin_pages(pathname):
 def set_active_link(pathname):
     routes_active = pathname in ("/admin/routes", "/admin", "/admin/")
     cameras_active = pathname == "/admin/cameras"
-
     return (
         "menu-link active" if routes_active else "menu-link",
         "menu-link active" if cameras_active else "menu-link",
@@ -77,12 +65,33 @@ def set_active_link(pathname):
 
 
 @callback(
-    Output("nav-user-home", "className"),
-    Input("url", "pathname"),
+    Output("user-profile-menu", "className"),
+    Input("user-profile-btn", "n_clicks"),
+    prevent_initial_call=True,
 )
-def set_active_user_link(pathname):
-    is_active = pathname in ("/user", "/user/", "/user/home")
-    return "menu-link active" if is_active else "menu-link"
+def toggle_user_profile_menu(n_clicks):
+    if not n_clicks:
+        return dash.no_update
+    return "user-profile-menu open" if n_clicks % 2 == 1 else "user-profile-menu"
+
+
+clientside_callback(
+    """
+    function(pathname, containerStyle) {
+        const isUser = (pathname || "").startsWith("/user");
+        const display = containerStyle && containerStyle.display;
+        if (isUser && display !== "none") {
+            setTimeout(function() {
+                window.dispatchEvent(new Event("resize"));
+            }, 200);
+        }
+        return Date.now();
+    }
+    """,
+    Output("user-map-resize-signal", "children"),
+    Input("url", "pathname"),
+    Input("user-container", "style"),
+)
 
 
 @callback(
@@ -95,6 +104,9 @@ def set_signup_title(pathname):
     return "Hello, Ready to Get Started?"
 
 
+# =========================
+#   ROUTING (VISIBILITY)
+# =========================
 @callback(
     Output("admin-container", "style"),
     Output("page-login", "style"),
@@ -105,46 +117,39 @@ def set_signup_title(pathname):
     State("auth-role", "data"),
 )
 def route_visibility(pathname, token, role):
-    # Default hidden
     hide = {"display": "none"}
     show = {"display": "block"}
 
-    if pathname in (None, "/", "/login"):
-        if token and role == "admin":
+    # If logged in -> show correct container regardless of URL
+    if token:
+        if role == "admin":
             return show, hide, hide, hide
-        if token:
-            return hide, hide, hide, show
-        return hide, show, hide, hide
+        return hide, hide, hide, show
 
+    # Not logged in -> show signup only on signup URLs
     if pathname in ("/signup", "/admin/signup"):
         return hide, hide, show, hide
 
-    if pathname.startswith("/admin"):
-        if token and role == "admin":
-            return show, hide, hide, hide
-        return hide, show, hide, hide
-
-    if pathname == "/user" or pathname.startswith("/user"):
-        if token:
-            return hide, hide, hide, show
-        return hide, show, hide, hide
-
-    # Fallback to login
+    # Otherwise -> login page (covers /login and /admin/login and anything else)
     return hide, show, hide, hide
 
 
+# =========================
+#   AUTH
+# =========================
 @callback(
     Output("auth-token", "data", allow_duplicate=True),
     Output("auth-username", "data", allow_duplicate=True),
     Output("auth-role", "data", allow_duplicate=True),
     Output("login-error", "children"),
-    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Output("url", "pathname", allow_duplicate=True),
     Input("login-submit", "n_clicks"),
     State("login-email", "value"),
     State("login-password", "value"),
+    State("url", "pathname"),
     prevent_initial_call=True,
 )
-def handle_login(n_clicks, email, password):
+def handle_login(n_clicks, email, password, pathname):
     if not n_clicks:
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
@@ -157,14 +162,26 @@ def handle_login(n_clicks, email, password):
             json={"email": email, "password": password},
             timeout=10,
         )
+
         if resp.status_code != 200:
-            msg = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+            msg = (
+                resp.json().get("detail")
+                if resp.headers.get("content-type", "").startswith("application/json")
+                else resp.text
+            )
             return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
+
         data = resp.json()
         token = data["token"]["access_token"]
         role = data["token"].get("role") or data["user"].get("role")
-        destination = data.get("destination") or ("/admin/routes" if role == "admin" else "/user")
+
+        # IMPORTANT: admin must use /admin/login
+        if (pathname or "") == "/admin/login" and role != "admin":
+            return dash.no_update, dash.no_update, dash.no_update, "This account is not an admin.", dash.no_update
+
+        destination = "/admin/routes" if role == "admin" else "/user"
         return token, data["user"]["username"], role, "", destination
+
     except Exception as e:
         return dash.no_update, dash.no_update, dash.no_update, f"Login error: {e}", dash.no_update
 
@@ -174,7 +191,7 @@ def handle_login(n_clicks, email, password):
     Output("auth-username", "data", allow_duplicate=True),
     Output("auth-role", "data", allow_duplicate=True),
     Output("signup-error", "children"),
-    Output("post-auth-redirect", "href", allow_duplicate=True),
+    Output("url", "pathname", allow_duplicate=True),
     Input("signup-submit", "n_clicks"),
     State("signup-email", "value"),
     State("signup-username", "value"),
@@ -198,6 +215,7 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
 
     try:
         inferred_role = "admin" if (pathname or "").startswith("/admin") else "user"
+
         resp = requests.post(
             f"{API_AUTH_URL}/auth/signup",
             json={
@@ -208,27 +226,39 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
             },
             timeout=10,
         )
+
         if resp.status_code not in (200, 201):
-            msg = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+            msg = (
+                resp.json().get("detail")
+                if resp.headers.get("content-type", "").startswith("application/json")
+                else resp.text
+            )
             return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
-        data = resp.json()
-        token = data["token"]["access_token"]
-        return None, None, None, "", "/login"
+
+        # After signup -> go to the right login page
+        target_login = "/admin/login" if inferred_role == "admin" else "/login"
+        return None, None, None, "", target_login
+
     except Exception as e:
         return dash.no_update, dash.no_update, dash.no_update, f"Signup error: {e}", dash.no_update
 
 
 @callback(
-    Output("post-auth-redirect", "href", allow_duplicate=True),
-    Input("url", "pathname"),
-    State("auth-token", "data"),
-    State("auth-role", "data"),
+    Output("auth-token", "data", allow_duplicate=True),
+    Output("auth-username", "data", allow_duplicate=True),
+    Output("auth-role", "data", allow_duplicate=True),
+    Output("url", "pathname", allow_duplicate=True),
+    Input("logout-btn", "n_clicks"),
+    Input("logout-btn-user", "n_clicks"),
+    State("url", "pathname"),
     prevent_initial_call=True,
 )
-def redirect_if_already_logged(pathname, token, role):
-    if pathname in ("/", "/login", "/signup", "/admin/signup") and token and role:
-        return "/admin/routes" if role == "admin" else "/user"
-    return dash.no_update
+def handle_logout(n_clicks_admin, n_clicks_user, pathname):
+    if not n_clicks_admin and not n_clicks_user:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    target = "/admin/login" if (pathname or "").startswith("/admin") else "/login"
+    return None, None, None, target
 
 
 @callback(
@@ -239,7 +269,11 @@ def update_user_welcome(username):
     return ""
 
 
+# =========================================================
+# USER MAP (Leaflet)
+# =========================================================
 DEFAULT_MAP_CENTER = (36.8090, 10.1590)
+
 CAMERA_SVG = (
     "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>"
     "<rect x='4' y='10' width='18' height='12' rx='3' fill='#1D4ED8'/>"
@@ -252,187 +286,226 @@ CAMERA_SVG_URI = f"data:image/svg+xml;utf8,{quote(CAMERA_SVG)}"
 
 
 @callback(
-    Output("user-map", "figure"),
-    Output("user-cameras-store", "data"),
+    Output("user-map-layer", "children"),
+    Output("cameras-cache", "data"),
+    Output("user-map", "center"),
+    Output("user-map", "zoom"),
     Input("user-map-interval", "n_intervals"),
     Input("user-path-store", "data"),
+    Input("user-map-center", "data"),
+    Input("user-map-zoom", "data"),
+    Input("url", "pathname"),
 )
-def update_user_map(n_intervals, path_data):
+def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
+    if not (pathname or "").startswith("/user"):
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
     cameras = []
     edges = []
+    show_edges = False
 
     try:
         cameras_resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=3)
         cameras_resp.raise_for_status()
-        cameras = cameras_resp.json()
+        cameras = cameras_resp.json() or []
     except Exception:
         cameras = []
 
-    try:
-        edges_resp = requests.get(f"{API_INTERNAL_URL}/map/edges", timeout=3)
-        edges_resp.raise_for_status()
-        edges = edges_resp.json()
-    except Exception:
-        edges = []
+    if show_edges:
+        try:
+            edges_resp = requests.get(f"{API_INTERNAL_URL}/map/edges", timeout=3)
+            edges_resp.raise_for_status()
+            edges = edges_resp.json() or []
+        except Exception:
+            edges = []
 
-    fig = go.Figure()
-
-    edge_lats = []
-    edge_lons = []
-    for e in edges:
-        if e.get("from_lat") is None or e.get("from_lon") is None:
-            continue
-        if e.get("to_lat") is None or e.get("to_lon") is None:
-            continue
-        edge_lats.extend([e["from_lat"], e["to_lat"], None])
-        edge_lons.extend([e["from_lon"], e["to_lon"], None])
-
-    if edge_lats:
-        fig.add_trace(
-            go.Scattermapbox(
-                lat=edge_lats,
-                lon=edge_lons,
-                mode="lines",
-                line={"width": 2, "color": "#94a3b8"},
-                hoverinfo="skip",
-                name="Routes",
-            )
-        )
-
-    if path_data and path_data.get("path"):
-        path_points = path_data.get("path") or []
-        path_lats = [p["latitude"] for p in path_points]
-        path_lons = [p["longitude"] for p in path_points]
-        if path_lats and path_lons:
-            fig.add_trace(
-                go.Scattermapbox(
-                    lat=path_lats,
-                    lon=path_lons,
-                    mode="lines+markers",
-                    line={"width": 4, "color": "#55AEE1"},
-                    marker={"size": 8, "color": "#1d4ed8"},
-                    name="Path",
+    # -------- edges (lines) --------
+    edge_polylines = []
+    edge_positions = []
+    if show_edges:
+        for e in edges:
+            from_lat = safe_float(e.get("from_lat"))
+            from_lon = safe_float(e.get("from_lon"))
+            to_lat = safe_float(e.get("to_lat"))
+            to_lon = safe_float(e.get("to_lon"))
+            if from_lat is None or from_lon is None or to_lat is None or to_lon is None:
+                continue
+            positions = [[from_lat, from_lon], [to_lat, to_lon]]
+            edge_positions.extend(positions)
+            edge_polylines.append(
+                dl.Polyline(
+                    positions=positions,
+                    color="#94a3b8",
+                    weight=1,
+                    opacity=0.08,
                 )
             )
 
-    cam_lats = []
-    cam_lons = []
-    cam_text = []
-    cam_custom = []
-    map_layers = []
-    delta = 0.0006
+    # -------- cameras (markers) --------
+    cam_lats, cam_lons = [], []
+    camera_markers = []
+    camera_icon = {
+        "iconUrl": "/assets/icons/camera-pin.svg",
+        "iconSize": [34, 34],
+        "iconAnchor": [17, 34],
+        "className": "user-camera-icon",
+    }
+
     for cam in cameras:
-        lat = cam.get("location_lat")
-        lon = cam.get("location_lon")
+        lat = safe_float(cam.get("location_lat"))
+        lon = safe_float(cam.get("location_lon"))
         if lat is None or lon is None:
             continue
         cam_lats.append(lat)
         cam_lons.append(lon)
-        camera_code = cam.get("camera_code")
-        cam_custom.append(camera_code)
-        cam_text.append(f"{cam.get('name') or camera_code}")
-        map_layers.append(
-            {
-                "sourcetype": "image",
-                "source": CAMERA_SVG_URI,
-                "coordinates": [
-                    [lon - delta, lat + delta],
-                    [lon + delta, lat + delta],
-                    [lon + delta, lat - delta],
-                    [lon - delta, lat - delta],
-                ],
-                "opacity": 1,
-            }
-        )
 
-    center_lat = DEFAULT_MAP_CENTER[0]
-    center_lon = DEFAULT_MAP_CENTER[1]
-    zoom = 12
-
-    if cam_lats:
-        center_lat = sum(cam_lats) / len(cam_lats)
-        center_lon = sum(cam_lons) / len(cam_lons)
-    elif edge_lats:
-        edge_lats_no_none = [v for v in edge_lats if v is not None]
-        edge_lons_no_none = [v for v in edge_lons if v is not None]
-        if edge_lats_no_none and edge_lons_no_none:
-            center_lat = sum(edge_lats_no_none) / len(edge_lats_no_none)
-            center_lon = sum(edge_lons_no_none) / len(edge_lons_no_none)
-
-    if cam_lats:
-        fig.add_trace(
-            go.Scattermapbox(
-                lat=cam_lats,
-                lon=cam_lons,
-                mode="markers",
-                marker={"size": 20, "color": "rgba(0,0,0,0)"},
-                hovertext=cam_text,
-                customdata=cam_custom,
-                hovertemplate="<b>%{hovertext}</b><extra></extra>",
-                name="Cameras",
+        code = cam.get("camera_code") or ""
+        camera_markers.append(
+            dl.Marker(
+                id={"type": "user-camera-marker", "index": code},
+                position=[lat, lon],
+                icon=camera_icon,
+                children=dl.Tooltip(cam.get("name") or code),
             )
         )
 
-    if not fig.data:
-        fig.add_trace(
-            go.Scattermapbox(
-                lat=[DEFAULT_MAP_CENTER[0]],
-                lon=[DEFAULT_MAP_CENTER[1]],
-                mode="markers",
-                marker={"size": 1, "opacity": 0},
-                hoverinfo="skip",
-                showlegend=False,
-                name="Base",
-            )
+    # -------- path overlay --------
+    path_polyline = None
+    path_outline = None
+    start_marker = None
+    end_marker = None
+    path_positions = []
+    path_is_direct = False
+    start_lat = None
+    start_lon = None
+    end_lat = None
+    end_lon = None
+
+    if path_data:
+        start = path_data.get("start") or {}
+        end = path_data.get("end") or {}
+        start_lat = safe_float(start.get("lat"))
+        start_lon = safe_float(start.get("lon"))
+        end_lat = safe_float(end.get("lat"))
+        end_lon = safe_float(end.get("lon"))
+
+        raw_positions = path_data.get("path_positions") or []
+        for p in raw_positions:
+            if isinstance(p, (list, tuple)) and len(p) == 2:
+                lat = safe_float(p[0])
+                lon = safe_float(p[1])
+            elif isinstance(p, dict):
+                lat = safe_float(p.get("latitude") or p.get("lat"))
+                lon = safe_float(p.get("longitude") or p.get("lon"))
+            else:
+                continue
+            if lat is None or lon is None:
+                continue
+            path_positions.append([lat, lon])
+
+        if not path_positions:
+            path_points = path_data.get("path") or []
+            for p in path_points:
+                lat = safe_float(p.get("latitude") or p.get("lat"))
+                lon = safe_float(p.get("longitude") or p.get("lon"))
+                if lat is None or lon is None:
+                    continue
+                path_positions.append([lat, lon])
+
+    if path_positions:
+        if start_lat is None or start_lon is None:
+            start_lat, start_lon = path_positions[0]
+        if end_lat is None or end_lon is None:
+            end_lat, end_lon = path_positions[-1]
+
+    if (
+        len(path_positions) < 2
+        and start_lat is not None
+        and start_lon is not None
+        and end_lat is not None
+        and end_lon is not None
+        and (start_lat != end_lat or start_lon != end_lon)
+    ):
+        path_positions = [[start_lat, start_lon], [end_lat, end_lon]]
+        path_is_direct = True
+
+    if path_positions:
+        outline_weight = 8 if path_is_direct else 10
+        line_weight = 12 if path_is_direct else 20
+        dash_pattern = "10,12" if path_is_direct else None
+
+        path_outline = dl.Polyline(
+            id="user-path-outline",
+            positions=path_positions,
+            color="#ffffff",
+            weight=outline_weight,
+            opacity=0.95,
+            dashArray=dash_pattern,
+        )
+        path_polyline = dl.Polyline(
+            id="user-path-line",
+            positions=path_positions,
+            color="#38bdf8",
+            weight=line_weight,
+            opacity=1,
+            dashArray=dash_pattern,
         )
 
-    fig.update_layout(
-        mapbox={
-            "style": "open-street-map",
-            "center": {"lat": center_lat, "lon": center_lon},
-            "zoom": zoom,
-            "layers": map_layers,
-        },
-        margin={"l": 0, "r": 0, "t": 0, "b": 0},
-        uirevision="user-map",
-        legend={"orientation": "h", "y": 0.01, "x": 0.01},
-    )
+    if start_lat is not None and start_lon is not None and end_lat is not None and end_lon is not None:
+        start_marker = dl.CircleMarker(
+            id="user-path-start",
+            center=[start_lat, start_lon],
+            radius=8,
+            color="#1d4ed8",
+            fill=True,
+            fillColor="#ffffff",
+            fillOpacity=1,
+            weight=3,
+        )
+        end_marker = dl.CircleMarker(
+            id="user-path-end",
+            center=[end_lat, end_lon],
+            radius=8,
+            color="#ef4444",
+            fill=True,
+            fillColor="#ef4444",
+            fillOpacity=1,
+            weight=3,
+        )
 
-    return fig, cameras
+    # -------- center / zoom --------
+    zoom = float(zoom_store or 12)
 
+    if isinstance(center_store, dict) and center_store.get("lat") is not None and center_store.get("lon") is not None:
+        center_lat = float(center_store["lat"])
+        center_lon = float(center_store["lon"])
+    else:
+        center_lat, center_lon = DEFAULT_MAP_CENTER
+        if cam_lats:
+            center_lat = sum(cam_lats) / len(cam_lats)
+            center_lon = sum(cam_lons) / len(cam_lons)
+        elif edge_positions:
+            edge_lats = [p[0] for p in edge_positions]
+            edge_lons = [p[1] for p in edge_positions]
+            if edge_lats and edge_lons:
+                center_lat = sum(edge_lats) / len(edge_lats)
+                center_lon = sum(edge_lons) / len(edge_lons)
 
-@callback(
-    Output("user-camera-stream", "src"),
-    Output("user-camera-info", "children"),
-    Input("user-map", "clickData"),
-    State("user-cameras-store", "data"),
-)
-def update_user_camera_panel(click_data, cameras):
-    if not click_data or not cameras:
-        return dash.no_update, dash.no_update
+    layer_children = []
+    if edge_polylines:
+        layer_children.extend(edge_polylines)
+    if camera_markers:
+        layer_children.extend(camera_markers)
+    if start_marker:
+        layer_children.append(start_marker)
+    if end_marker:
+        layer_children.append(end_marker)
+    if path_outline:
+        layer_children.append(path_outline)
+    if path_polyline:
+        layer_children.append(path_polyline)
 
-    point = click_data.get("points", [{}])[0]
-    camera_code = point.get("customdata")
-    if not camera_code:
-        return dash.no_update, dash.no_update
-
-    cam = next((c for c in cameras if c.get("camera_code") == camera_code), None)
-    if not cam:
-        return dash.no_update, dash.no_update
-
-    stream_url = f"{API_PUBLIC_URL}/cameras/{camera_code}/annotated-stream"
-    info = html.Div(
-        className="user-camera-metrics",
-        children=[
-            html.Div(f"Code: {camera_code}"),
-            html.Div(f"Route: {cam.get('route_id') or 'N/A'}"),
-            html.Div(f"Status: {'Active' if cam.get('is_active') else 'Inactive'}"),
-            html.Div(f"Vehicles: {cam.get('vehicle_count', 0)}"),
-            html.Div(f"Congestion: {cam.get('congestion_level', 'N/A')}"),
-            html.Div(f"Avg speed: {cam.get('avg_speed_kmh', 0.0)} km/h"),
-        ],
-    )
-    return stream_url, info
+    return layer_children, cameras, [center_lat, center_lon], zoom
 
 
 @callback(
@@ -447,10 +520,7 @@ def load_path_nodes(_):
         resp.raise_for_status()
         nodes = resp.json()
         options = [
-            {
-                "label": f"{n.get('code')} - {n.get('name') or n.get('code')}",
-                "value": n.get("id"),
-            }
+            {"label": f"{n.get('code')} - {n.get('name') or n.get('code')}", "value": n.get("id")}
             for n in nodes
         ]
     except Exception:
@@ -459,8 +529,8 @@ def load_path_nodes(_):
 
 
 @callback(
-    Output("user-path-store", "data"),
-    Output("path-result", "children"),
+    Output("user-path-store", "data", allow_duplicate=True),
+    Output("path-result", "children", allow_duplicate=True),
     Input("path-find-btn", "n_clicks"),
     State("path-start-node", "value"),
     State("path-end-node", "value"),
@@ -477,13 +547,40 @@ def find_shortest_path(n_clicks, start_id, end_id):
     try:
         resp = requests.post(
             f"{API_INTERNAL_URL}/map/path",
-            json={"start_node_id": start_id, "end_node_id": end_id},
+            json={"start_node_id": start_id, "end_node_id": end_id, "use_congestion": False},
             timeout=5,
         )
         resp.raise_for_status()
         data = resp.json()
     except Exception as e:
         return dash.no_update, f"Path error: {e}"
+
+    try:
+        nodes_resp = requests.get(f"{API_INTERNAL_URL}/map/nodes", timeout=5)
+        nodes_resp.raise_for_status()
+        nodes = nodes_resp.json() or []
+    except Exception:
+        nodes = []
+
+    node_lookup = {n.get("id"): n for n in nodes}
+    start_node = node_lookup.get(start_id) or {}
+    end_node = node_lookup.get(end_id) or {}
+
+    start_lat = safe_float(start_node.get("latitude"))
+    start_lon = safe_float(start_node.get("longitude"))
+    end_lat = safe_float(end_node.get("latitude"))
+    end_lon = safe_float(end_node.get("longitude"))
+
+    if start_lat is not None and start_lon is not None:
+        data["start"] = {"lat": start_lat, "lon": start_lon, "label": str(start_id)}
+    if end_lat is not None and end_lon is not None:
+        data["end"] = {"lat": end_lat, "lon": end_lon, "label": str(end_id)}
+
+    data["path_positions"] = [
+        [p.get("latitude"), p.get("longitude")]
+        for p in (data.get("path") or [])
+        if p.get("latitude") is not None and p.get("longitude") is not None
+    ]
 
     if not data.get("path"):
         return data, data.get("message") or "No path found."
@@ -493,6 +590,9 @@ def find_shortest_path(n_clicks, start_id, end_id):
     return data, f"Distance: {length_m} m | Cost: {total_cost}"
 
 
+# =========================
+#   AUTH FORM UX
+# =========================
 def is_valid_email(value: str) -> bool:
     if not value:
         return False
@@ -510,21 +610,6 @@ def validate_signup_email(value):
     if is_valid_email(value):
         return ""
     return "Invalid email format."
-
-
-@callback(
-    Output("auth-token", "data", allow_duplicate=True),
-    Output("auth-username", "data", allow_duplicate=True),
-    Output("auth-role", "data", allow_duplicate=True),
-    Output("post-auth-redirect", "href", allow_duplicate=True),
-    Input("logout-btn", "n_clicks"),
-    Input("logout-btn-user", "n_clicks"),
-    prevent_initial_call=True,
-)
-def handle_logout(n_clicks_admin, n_clicks_user):
-    if not n_clicks_admin and not n_clicks_user:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-    return None, None, None, "/login"
 
 
 @callback(
@@ -591,7 +676,501 @@ def hide_confirm_message(n_intervals, current_msg):
     return dash.no_update, True
 
 
-# ---------- HELPERS ----------
+# =========================================================
+# USER MAP SEARCH + DIRECTIONS
+# =========================================================
+@callback(
+    Output("user-map-center", "data", allow_duplicate=True),
+    Output("user-map-zoom", "data", allow_duplicate=True),
+    Output("user-location-search-error", "children"),
+    Output("user-location-search", "value"),
+    Output("user-search-history-store", "data"),
+    Output("user-path-store", "data", allow_duplicate=True),
+    Output("path-result", "children", allow_duplicate=True),
+    Output("path-start-node", "value"),
+    Output("path-end-node", "value"),
+    Input("user-location-search-btn", "n_clicks"),
+    Input("user-location-search", "n_submit"),
+    Input("user-location-start", "n_submit"),
+    State("user-location-search", "value"),
+    State("user-location-start", "value"),
+    State("user-directions-open", "data"),
+    State("user-search-history-store", "data"),
+    State("user-map-center", "data"),
+    prevent_initial_call=True,
+)
+def search_location_on_map(n_clicks, n_submit, start_submit, query, start_query, directions_open, history, center_store):
+    if not n_clicks and not n_submit and not start_submit:
+        return (
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+        )
+
+    if not query or not query.strip():
+        return (
+            dash.no_update,
+            dash.no_update,
+            "Type a location first.",
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+        )
+
+    try:
+        dest_result = geocode_location(query.strip())
+        if not dest_result:
+            return (
+                dash.no_update,
+                dash.no_update,
+                "Location not found.",
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+            )
+
+        dest_lat, dest_lon, display_name = dest_result
+
+        entry = {"title": query.strip(), "subtitle": display_name}
+        history = history or []
+        seen = {entry["title"].lower()}
+        new_history = [entry]
+        for item in history:
+            title = (item or {}).get("title", "")
+            if not title or title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            new_history.append(item)
+        new_history = new_history[:6]
+
+        if not directions_open:
+            return (
+                {"lat": dest_lat, "lon": dest_lon},
+                14,
+                "",
+                query,
+                new_history,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+            )
+
+        start_query = (start_query or "").strip()
+        if not start_query:
+            return (
+                dash.no_update,
+                dash.no_update,
+                "Choisissez un point de depart.",
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+                dash.no_update,
+            )
+
+        start_key = start_query.lower()
+        if start_key in ("votre position", "your position"):
+            if isinstance(center_store, dict) and center_store.get("lat") and center_store.get("lon"):
+                start_lat = float(center_store["lat"])
+                start_lon = float(center_store["lon"])
+            else:
+                return (
+                    dash.no_update,
+                    dash.no_update,
+                    "Position actuelle indisponible.",
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                )
+        else:
+            start_result = geocode_location(start_query)
+            if not start_result:
+                return (
+                    dash.no_update,
+                    dash.no_update,
+                    "Depart introuvable.",
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                    dash.no_update,
+                )
+            start_lat, start_lon, _ = start_result
+
+        base_path_data = {
+            "path": [],
+            "start": {"lat": start_lat, "lon": start_lon, "label": start_query},
+            "end": {"lat": dest_lat, "lon": dest_lon, "label": query},
+            "start_node_id": None,
+            "end_node_id": None,
+        }
+
+        center_lat = (start_lat + dest_lat) / 2.0
+        center_lon = (start_lon + dest_lon) / 2.0
+        dist_m = haversine_m(start_lat, start_lon, dest_lat, dest_lon)
+
+        if dist_m <= 1000:
+            zoom_level = 16
+        elif dist_m <= 3000:
+            zoom_level = 15
+        else:
+            zoom_level = 14
+
+        try:
+            nodes_resp = requests.get(f"{API_INTERNAL_URL}/map/nodes", timeout=5)
+            nodes_resp.raise_for_status()
+            nodes = nodes_resp.json() or []
+        except Exception as e:
+            return (
+                {"lat": center_lat, "lon": center_lon},
+                zoom_level,
+                f"Nodes error: {e}",
+                query,
+                new_history,
+                base_path_data,
+                f"Nodes error: {e}",
+                dash.no_update,
+                dash.no_update,
+            )
+
+        nodes_with_geo = [
+            n
+            for n in nodes
+            if safe_float(n.get("latitude")) is not None and safe_float(n.get("longitude")) is not None
+        ]
+
+        if not nodes_with_geo:
+            msg = "Road nodes missing coordinates. Add lat/lon in road_nodes."
+            return (
+                {"lat": center_lat, "lon": center_lon},
+                zoom_level,
+                msg,
+                query,
+                new_history,
+                base_path_data,
+                msg,
+                dash.no_update,
+                dash.no_update,
+            )
+
+        start_node_id, _ = nearest_node_id(nodes_with_geo, start_lat, start_lon)
+        end_node_id, _ = nearest_node_id(nodes_with_geo, dest_lat, dest_lon)
+        base_path_data["start_node_id"] = start_node_id
+        base_path_data["end_node_id"] = end_node_id
+
+        if not start_node_id or not end_node_id:
+            msg = "No road nodes near your points."
+            return (
+                {"lat": center_lat, "lon": center_lon},
+                zoom_level,
+                msg,
+                query,
+                new_history,
+                base_path_data,
+                msg,
+                dash.no_update,
+                dash.no_update,
+            )
+
+        if start_node_id == end_node_id:
+            end_node_id, _ = nearest_node_id(
+                nodes_with_geo,
+                dest_lat,
+                dest_lon,
+                exclude_ids={start_node_id},
+            )
+            base_path_data["end_node_id"] = end_node_id
+            if not end_node_id:
+                msg = "Start and end nodes must be different."
+                return (
+                    {"lat": center_lat, "lon": center_lon},
+                    zoom_level,
+                    msg,
+                    query,
+                    new_history,
+                    base_path_data,
+                    msg,
+                    start_node_id,
+                    end_node_id,
+                )
+
+        try:
+            resp = requests.post(
+                f"{API_INTERNAL_URL}/map/path",
+                json={
+                    "start_node_id": start_node_id,
+                    "end_node_id": end_node_id,
+                    "use_congestion": False,
+                },
+                timeout=8,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception as e:
+            msg = f"Path error: {e}"
+            return (
+                {"lat": center_lat, "lon": center_lon},
+                zoom_level,
+                msg,
+                query,
+                new_history,
+                base_path_data,
+                msg,
+                start_node_id,
+                end_node_id,
+            )
+
+        if not data.get("path"):
+            data["start"] = {"lat": start_lat, "lon": start_lon, "label": start_query}
+            data["end"] = {"lat": dest_lat, "lon": dest_lon, "label": query}
+            data["start_node_id"] = start_node_id
+            data["end_node_id"] = end_node_id
+            return (
+                {"lat": center_lat, "lon": center_lon},
+                zoom_level,
+                data.get("message") or "No path found.",
+                query,
+                new_history,
+                data,
+                data.get("message") or "No path found.",
+                start_node_id,
+                end_node_id,
+            )
+
+        data["start"] = {"lat": start_lat, "lon": start_lon, "label": start_query}
+        data["end"] = {"lat": dest_lat, "lon": dest_lon, "label": query}
+        data["start_node_id"] = start_node_id
+        data["end_node_id"] = end_node_id
+        data["path_positions"] = [
+            [p.get("latitude"), p.get("longitude")]
+            for p in (data.get("path") or [])
+            if p.get("latitude") is not None and p.get("longitude") is not None
+        ]
+
+        length_m = data.get("total_length_m", 0.0)
+        total_cost = data.get("total_cost", 0.0)
+        result_msg = f"Distance: {length_m} m | Cost: {total_cost}"
+
+        return (
+            {"lat": center_lat, "lon": center_lon},
+            zoom_level,
+            "",
+            query,
+            new_history,
+            data,
+            result_msg,
+            start_node_id,
+            end_node_id,
+        )
+
+    except Exception as e:
+        return (
+            dash.no_update,
+            dash.no_update,
+            f"Geocoding error: {e}",
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+        )
+
+
+@callback(
+    Output("user-search-history-list", "children"),
+    Input("user-search-history-store", "data"),
+    Input("user-directions-open", "data"),
+)
+def render_search_history(history, directions_open):
+    if not history:
+        history = []
+
+    items = []
+    if directions_open:
+        items.append(
+            html.Button(
+                id={"type": "user-history-item", "index": "my-position"},
+                className="user-map-history-item user-map-history-item-btn user-map-history-item-position",
+                type="button",
+                children=[
+                    html.Div(className="user-map-history-icon user-map-history-icon-position"),
+                    html.Div(
+                        className="user-map-history-text",
+                        children=[
+                            html.Div("Votre position", className="user-map-history-title"),
+                            html.Div("Utiliser la localisation actuelle", className="user-map-history-subtitle"),
+                        ],
+                    ),
+                ],
+            )
+        )
+
+    for item in history:
+        title = (item or {}).get("title", "")
+        subtitle = (item or {}).get("subtitle", "")
+        items.append(
+            html.Div(
+                className="user-map-history-item",
+                children=[
+                    html.Div(className="user-map-history-icon"),
+                    html.Div(
+                        className="user-map-history-text",
+                        children=[
+                            html.Div(title, className="user-map-history-title"),
+                            html.Div(subtitle, className="user-map-history-subtitle") if subtitle else None,
+                        ],
+                    ),
+                ],
+            )
+        )
+
+    if not items:
+        return html.Div("No recent searches yet.", className="user-map-history-empty")
+
+    items.append(html.Div("Autres adresses recentes", className="user-map-history-footer"))
+    return items
+
+
+@callback(
+    Output("user-directions-open", "data"),
+    Output("user-map-search-card", "className"),
+    Output("user-location-directions-btn", "className"),
+    Output("user-location-start", "value", allow_duplicate=True),
+    Input("user-location-directions-btn", "n_clicks"),
+    State("user-directions-open", "data"),
+    prevent_initial_call=True,
+)
+def toggle_directions_panel(n_clicks, is_open):
+    if not n_clicks:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    new_state = not bool(is_open)
+    card_class = "user-map-search-card directions-open" if new_state else "user-map-search-card"
+    btn_class = "user-map-directions-btn active" if new_state else "user-map-directions-btn"
+    start_value = dash.no_update if new_state else ""
+    return new_state, card_class, btn_class, start_value
+
+
+@callback(
+    Output("user-location-start", "value", allow_duplicate=True),
+    Input({"type": "user-history-item", "index": ALL}, "n_clicks"),
+    State("user-directions-open", "data"),
+    prevent_initial_call=True,
+)
+def set_start_from_history(_clicks, directions_open):
+    if not directions_open:
+        return dash.no_update
+
+    trig = ctx.triggered_id
+    triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
+    if not triggered_value:
+        return dash.no_update
+    if not trig or not isinstance(trig, dict):
+        return dash.no_update
+
+    if trig.get("index") == "my-position":
+        return "Votre position"
+
+    return dash.no_update
+
+
+@callback(
+    Output("user-map-wrapper", "className"),
+    Output("user-map-fullscreen", "data"),
+    Output("user-map-fullscreen-btn", "children"),
+    Input("user-map-fullscreen-btn", "n_clicks"),
+    State("user-map-fullscreen", "data"),
+    prevent_initial_call=True,
+)
+def toggle_user_map_fullscreen(n_clicks, is_full):
+    is_full = bool(is_full)
+    new_state = not is_full
+    cls = "user-map-wrapper fullscreen" if new_state else "user-map-wrapper"
+    label = "Exit Fullscreen" if new_state else "Fullscreen"
+    return cls, new_state, label
+
+
+@callback(
+    Output("selected-camera", "data", allow_duplicate=True),
+    Output("selected-camera-title", "children"),
+    Output("selected-camera-stream", "src"),
+    Output("selected-camera-stream", "style"),
+    Output("selected-camera-meta", "children"),
+    Output("user-camera-card", "style"),
+    Input({"type": "user-camera-marker", "index": ALL}, "n_clicks"),
+    State("cameras-cache", "data"),
+    State("selected-camera", "data"),
+    prevent_initial_call=True,
+)
+def select_camera_from_map(_clicks, cameras_cache, selected_camera):
+    trig = ctx.triggered_id
+    triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
+    if not trig or not isinstance(trig, dict):
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    if not triggered_value:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    code = trig.get("index") or ""
+    if not code:
+        return dash.no_update, "Select a camera", "", {"display": "none"}, "No camera code.", {"display": "none"}
+
+    cam_obj = None
+    for c in (cameras_cache or []):
+        c_code = c.get("camera_code") or c.get("code")
+        if c_code == code:
+            cam_obj = c
+            break
+
+    current_code = (selected_camera or {}).get("camera_code")
+    if current_code == code:
+        return (
+            None,
+            "Select a camera",
+            "",
+            {"display": "none"},
+            "Click on a camera marker to view the detection stream.",
+            {"display": "none"},
+        )
+
+    name = (cam_obj or {}).get("name") or code
+    route_id = (cam_obj or {}).get("route_id") or "N/A"
+    is_active = (cam_obj or {}).get("is_active")
+    status = "Active" if is_active else "Inactive"
+    congestion = (cam_obj or {}).get("congestion_level")
+    vehicle_count = (cam_obj or {}).get("vehicle_count")
+
+    meta = f"Route: {route_id} | Status: {status}"
+    if congestion is not None:
+        meta += f" | Congestion: {congestion}"
+    if vehicle_count is not None:
+        meta += f" | Vehicles: {vehicle_count}"
+
+    stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream"
+    return {"camera_code": code}, f"{name} ({code})", stream_url, {"display": "block"}, meta, {"display": "block"}
+
+
+# =========================
+#   HELPERS
+# =========================
 def compute_pages_to_show(total, current):
     if total <= 5:
         return list(range(1, total + 1))
@@ -634,6 +1213,53 @@ def safe_int(v):
         return int(v)
     except (TypeError, ValueError):
         return None
+
+
+def haversine_m(lat1, lon1, lat2, lon2):
+    radius = 6371000.0
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return radius * (2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)))
+
+
+def geocode_location(query: str):
+    if not query:
+        return None
+    url = "https://nominatim.openstreetmap.org/search"
+    params = {"format": "json", "q": query.strip(), "limit": 1}
+    headers = {"User-Agent": "smart-traffic-system/1.0 (dash)"}
+    r = requests.get(url, params=params, headers=headers, timeout=10)
+    r.raise_for_status()
+    data = r.json() or []
+    if not data:
+        return None
+    lat = float(data[0]["lat"])
+    lon = float(data[0]["lon"])
+    display_name = (data[0].get("display_name") or "").strip()
+    return lat, lon, display_name
+
+
+def nearest_node_id(nodes, lat, lon, exclude_ids=None):
+    best_id = None
+    best_dist = None
+    exclude_ids = set(exclude_ids or [])
+    for node in nodes or []:
+        node_id = node.get("id")
+        if node_id in exclude_ids:
+            continue
+        n_lat = safe_float(node.get("latitude"))
+        n_lon = safe_float(node.get("longitude"))
+        if n_lat is None or n_lon is None:
+            continue
+        dist = haversine_m(lat, lon, n_lat, n_lon)
+        if best_dist is None or dist < best_dist:
+            best_dist = dist
+            best_id = node_id
+    return best_id, best_dist
 
 
 def build_camera_tile(cam, route_lookup):
@@ -743,7 +1369,9 @@ def build_camera_tile(cam, route_lookup):
     )
 
 
-# ---------- CALLBACK : TABLE + PAGINATION (Routes) ----------
+# =========================
+#   ROUTES TABLE + PAGINATION
+# =========================
 @callback(
     Output("routes-table-body", "children"),
     Output("routes-pagination-wrapper", "children"),
@@ -813,9 +1441,7 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     if not page_routes:
         table_rows = [
             html.Tr(
-                children=[
-                    html.Td("No routes found", colSpan=7, style={"textAlign": "center"}),
-                ]
+                children=[html.Td("No routes found", colSpan=7, style={"textAlign": "center"})]
             )
         ]
     else:
@@ -915,7 +1541,9 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     return table_rows, pagination_children, new_page
 
 
-# ---------- CALLBACK : CAMERA GRID ----------
+# =========================
+#   CAMERAS GRID
+# =========================
 @callback(
     Output("cameras-tiles", "children"),
     Input("cameras-interval", "n_intervals"),
@@ -936,11 +1564,7 @@ def update_camera_tiles(n_intervals, action_done):
                         children=[
                             html.Div(
                                 f"Error loading cameras: {e}",
-                                style={
-                                    "color": "white",
-                                    "padding": "1rem",
-                                    "textAlign": "center",
-                                },
+                                style={"color": "white", "padding": "1rem", "textAlign": "center"},
                             )
                         ],
                     )
@@ -952,9 +1576,7 @@ def update_camera_tiles(n_intervals, action_done):
     try:
         routes_resp = requests.get(f"{API_INTERNAL_URL}/routes/", timeout=3)
         routes_resp.raise_for_status()
-        route_lookup = {
-            r["id"]: (r.get("name") or r["id"]) for r in routes_resp.json()
-        }
+        route_lookup = {r["id"]: (r.get("name") or r["id"]) for r in routes_resp.json()}
     except Exception:
         route_lookup = {}
 
@@ -969,11 +1591,7 @@ def update_camera_tiles(n_intervals, action_done):
                         children=[
                             html.Div(
                                 "No cameras found.",
-                                style={
-                                    "color": "white",
-                                    "padding": "1rem",
-                                    "textAlign": "center",
-                                },
+                                style={"color": "white", "padding": "1rem", "textAlign": "center"},
                             )
                         ],
                     )
@@ -983,7 +1601,9 @@ def update_camera_tiles(n_intervals, action_done):
     return tiles
 
 
-# ---------- CALLBACK : ADD ROUTE MODAL OPEN/CLOSE ----------
+# =========================
+#   ROUTES MODALS
+# =========================
 @callback(
     Output("add-route-modal", "className"),
     Input("open-add-route-modal-btn", "n_clicks"),
@@ -999,7 +1619,6 @@ def toggle_add_route_modal(open_n, close_n, cancel_n, confirm_n):
     return "modal-overlay hidden"
 
 
-# ---------- CALLBACK : EDIT ROUTE MODAL OPEN/CLOSE + PREFILL ----------
 @callback(
     Output("edit-route-modal", "className"),
     Output("edit-route-id", "value"),
@@ -1043,7 +1662,6 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
     return "modal-overlay hidden", "", "", "", "", "", ""
 
 
-# ---------- CALLBACK : ADD / EDIT / DELETE ROUTE (backend) ----------
 @callback(
     Output("routes-action-done", "children"),
     Output("routes-feedback-modal", "className", allow_duplicate=True),
@@ -1113,7 +1731,6 @@ def routes_crud_actions(
                 else:
                     err_detail = resp.text
         except Exception as e:
-            print("Error creating route:", e)
             err_detail = str(e)
             ok = False
 
@@ -1174,7 +1791,6 @@ def routes_crud_actions(
                     else:
                         err_detail = resp.text
             except Exception as e:
-                print("Error updating route:", e)
                 err_detail = str(e)
                 ok = False
 
@@ -1204,7 +1820,6 @@ def routes_crud_actions(
     return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
 
-# ---------- CONFIRM DELETE ROUTE (custom modal) ----------
 @callback(
     Output("confirm-delete-route-modal", "className"),
     Output("confirm-delete-route-subtitle", "children"),
@@ -1269,8 +1884,7 @@ def confirm_delete_route(n, pending_route_id):
     try:
         resp = requests.delete(f"{API_INTERNAL_URL}/routes/{pending_route_id}", timeout=2)
         ok = resp.status_code in (200, 204)
-    except Exception as e:
-        print("Error deleting route:", e)
+    except Exception:
         ok = False
 
     if ok:
@@ -1284,6 +1898,7 @@ def confirm_delete_route(n, pending_route_id):
             False,
             0,
         )
+
     return (
         str(time.time()),
         "modal-overlay hidden swal-overlay",
@@ -1330,7 +1945,9 @@ def autoclose_routes_feedback(n, modal_class, status):
     return dash.no_update, dash.no_update, dash.no_update
 
 
-# ---------- ADD CAMERA MODAL OPEN/CLOSE ----------
+# =========================
+#   CAMERAS MODALS + CRUD
+# =========================
 @callback(
     Output("add-camera-modal", "className"),
     Input("open-add-camera-modal-btn", "n_clicks"),
@@ -1367,7 +1984,6 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
 
     if isinstance(trig, dict) and trig.get("type") == "open-edit-camera-modal-btn":
-        
         if triggered_value is None or not triggered_value:
             return (dash.no_update,) * 9
 
@@ -1391,7 +2007,6 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
             cam.get("is_active") if cam.get("is_active") is not None else None,
         )
 
-    # Fermer explicitement uniquement sur close/cancel/confirm (évite le flicker)
     if trig in (
         "close-edit-camera-modal-btn",
         "cancel-edit-camera-modal-btn",
@@ -1402,7 +2017,6 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
     return (dash.no_update,) * 9
 
 
-# ---------- UPDATE / DELETE CAMERA ----------
 @callback(
     Output("cameras-action-done", "children", allow_duplicate=True),
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
@@ -1435,7 +2049,6 @@ def cameras_update_delete_actions(
     trig = ctx.triggered_id
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
 
-    # UPDATE
     if trig == "confirm-edit-camera-modal-btn" and triggered_value:
         if not camera_code:
             return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
@@ -1463,8 +2076,7 @@ def cameras_update_delete_actions(
             try:
                 resp = requests.put(f"{API_INTERNAL_URL}/cameras/{camera_code}", json=payload, timeout=2)
                 ok = 200 <= resp.status_code < 300
-            except Exception as e:
-                print("Error updating camera:", e)
+            except Exception:
                 ok = False
 
             if ok:
@@ -1476,6 +2088,7 @@ def cameras_update_delete_actions(
                     False,
                     0,
                 )
+
             return (
                 str(time.time()),
                 "modal-overlay swal-overlay swal--error",
@@ -1490,7 +2103,6 @@ def cameras_update_delete_actions(
     return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
 
-# ---------- CREATE CAMERA ----------
 @callback(
     Output("cameras-action-done", "children"),
     Output("cameras-feedback-modal", "className", allow_duplicate=True),
@@ -1549,7 +2161,6 @@ def create_camera(n, code, name, route_id, source_type, source_url, location_lat
             else:
                 err_detail = resp.text
     except Exception as e:
-        print("Error creating camera:", e)
         err_detail = str(e)
         ok = False
 
@@ -1562,6 +2173,7 @@ def create_camera(n, code, name, route_id, source_type, source_url, location_lat
             False,
             0,
         )
+
     message = f"Failed to create camera {code}."
     if err_detail:
         message = f"{message} {err_detail}"
@@ -1575,7 +2187,6 @@ def create_camera(n, code, name, route_id, source_type, source_url, location_lat
     )
 
 
-# ---------- CONFIRM DELETE CAMERA (custom modal) ----------
 @callback(
     Output("confirm-delete-camera-modal", "className"),
     Output("confirm-delete-camera-subtitle", "children"),
@@ -1640,8 +2251,7 @@ def confirm_delete_camera(n, pending_camera_code):
     try:
         resp = requests.delete(f"{API_INTERNAL_URL}/cameras/{pending_camera_code}", timeout=2)
         ok = resp.status_code in (200, 204)
-    except Exception as e:
-        print("Error deleting camera:", e)
+    except Exception:
         ok = False
 
     if ok:
@@ -1655,6 +2265,7 @@ def confirm_delete_camera(n, pending_camera_code):
             False,
             0,
         )
+
     return (
         str(time.time()),
         "modal-overlay hidden swal-overlay",
