@@ -42,25 +42,33 @@ def toggle_sidebar(n_clicks):
 @callback(
     Output("page-routes", "style"),
     Output("page-cameras", "style"),
+    Output("page-users", "style"),
     Input("url", "pathname"),
 )
 def switch_admin_pages(pathname):
+    show = {"display": "block"}
+    hide = {"display": "none"}
     if pathname == "/admin/cameras":
-        return {"display": "none"}, {"display": "block"}
-    return {"display": "block"}, {"display": "none"}
+        return hide, show, hide
+    if pathname == "/admin/users":
+        return hide, hide, show
+    return show, hide, hide
 
 
 @callback(
     Output("nav-routes", "className"),
     Output("nav-cameras", "className"),
+    Output("nav-users", "className"),
     Input("url", "pathname"),
 )
 def set_active_link(pathname):
     routes_active = pathname in ("/admin/routes", "/admin", "/admin/")
     cameras_active = pathname == "/admin/cameras"
+    users_active = pathname == "/admin/users"
     return (
         "menu-link active" if routes_active else "menu-link",
         "menu-link active" if cameras_active else "menu-link",
+        "menu-link active" if users_active else "menu-link",
     )
 
 
@@ -1531,6 +1539,158 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                                 "Next",
                                 className="page-link",
                                 id={"type": "page-control", "index": "next"},
+                            ),
+                        ),
+                    ],
+                )
+            ]
+        )
+
+    return table_rows, pagination_children, new_page
+
+
+# =========================
+#   USERS TABLE
+# =========================
+@callback(
+    Output("users-table-body", "children"),
+    Output("users-pagination-wrapper", "children"),
+    Output("users-current-page", "data"),
+    Input("users-search", "value"),
+    Input({"type": "users-page-control", "index": ALL}, "n_clicks"),
+    Input("url", "pathname"),
+    State("users-current-page", "data"),
+)
+def update_users_table(search_value, page_clicks, pathname, current_page):
+    if pathname != "/admin/users":
+        return dash.no_update, dash.no_update, dash.no_update
+
+    try:
+        resp = requests.get(f"{API_INTERNAL_URL}/users/", timeout=3)
+        resp.raise_for_status()
+        users = resp.json() or []
+    except Exception as e:
+        error_row = html.Tr(
+            children=[
+                html.Td(
+                    f"Error loading users from backend: {e}",
+                    colSpan=6,
+                    style={"textAlign": "center", "color": "red"},
+                )
+            ]
+        )
+        return [error_row], [], current_page or 1
+
+    filtered = [u for u in users if (u.get("role") or "").lower() != "admin"]
+
+    if search_value:
+        s = search_value.lower()
+        filtered = [
+            u
+            for u in filtered
+            if s in str(u.get("id") or "").lower()
+            or s in (u.get("username") or "").lower()
+            or s in (u.get("email") or "").lower()
+        ]
+
+    total = len(filtered)
+    total_pages = max(1, math.ceil(total / PAGE_SIZE))
+
+    triggered = ctx.triggered_id
+    new_page = current_page or 1
+
+    if isinstance(triggered, dict) and triggered.get("type") == "users-page-control":
+        control = triggered.get("index")
+        if control == "prev":
+            new_page = max(1, new_page - 1)
+        elif control == "next":
+            new_page = min(total_pages, new_page + 1)
+        else:
+            try:
+                num = int(control)
+                if 1 <= num <= total_pages:
+                    new_page = num
+            except (TypeError, ValueError):
+                pass
+    elif triggered in ("users-search", "url"):
+        new_page = 1
+    else:
+        new_page = max(1, min(new_page, total_pages))
+
+    start = (new_page - 1) * PAGE_SIZE
+    end = start + PAGE_SIZE
+    page_users = filtered[start:end]
+
+    if not page_users:
+        table_rows = [
+            html.Tr(
+                children=[html.Td("No users found", colSpan=6, style={"textAlign": "center"})]
+            )
+        ]
+    else:
+        table_rows = []
+        for u in page_users:
+            is_active = u.get("is_active")
+            active_label = "Yes" if is_active is True else "No" if is_active is False else ""
+            table_rows.append(
+                html.Tr(
+                    children=[
+                        html.Td(u.get("id") or ""),
+                        html.Td(u.get("username") or ""),
+                        html.Td(u.get("email") or ""),
+                        html.Td(u.get("role") or ""),
+                        html.Td(active_label),
+                        html.Td(u.get("created_at") or ""),
+                    ]
+                )
+            )
+
+    if total <= PAGE_SIZE:
+        pagination_children = []
+    else:
+        pages_to_show = compute_pages_to_show(total_pages, new_page)
+        pagination_children = html.Nav(
+            children=[
+                html.Ul(
+                    className="pagination",
+                    children=[
+                        html.Li(
+                            className="page-item disabled" if new_page == 1 else "page-item",
+                            children=html.Button(
+                                "Previous",
+                                className="page-link",
+                                id={"type": "users-page-control", "index": "prev"},
+                            ),
+                        ),
+                        *[
+                            html.Li(
+                                className=(
+                                    "page-item disabled"
+                                    if p == "..."
+                                    else "page-item active"
+                                    if p == new_page
+                                    else "page-item"
+                                ),
+                                children=(
+                                    html.Span("...", className="page-link")
+                                    if p == "..."
+                                    else html.Button(
+                                        str(p),
+                                        className="page-link",
+                                        id={"type": "users-page-control", "index": p},
+                                    )
+                                ),
+                            )
+                            for p in pages_to_show
+                        ],
+                        html.Li(
+                            className="page-item disabled"
+                            if new_page == total_pages
+                            else "page-item",
+                            children=html.Button(
+                                "Next",
+                                className="page-link",
+                                id={"type": "users-page-control", "index": "next"},
                             ),
                         ),
                     ],
