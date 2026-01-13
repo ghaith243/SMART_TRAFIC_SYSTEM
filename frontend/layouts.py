@@ -440,6 +440,65 @@ def build_user_page(app):
                                 attribution="© OpenStreetMap contributors",
                                 maxZoom=19,
                             ),
+                            dl.Polyline(
+                                id="user-path-distance-outline",
+                                positions=[],
+                                color="#ffffff",
+                                weight=10,
+                                opacity=0.95,
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.Polyline(
+                                id="user-path-distance-line",
+                                positions=[],
+                                color="#1a73e8",
+                                weight=6,
+                                opacity=1,
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.Polyline(
+                                id="user-path-congestion-outline",
+                                positions=[],
+                                color="#ffffff",
+                                weight=0,
+                                opacity=0,
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.Polyline(
+                                id="user-path-congestion-line",
+                                positions=[],
+                                color="#7c3aed",
+                                weight=4,
+                                opacity=0.95,
+                                dashArray="10 10",
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.CircleMarker(
+                                id="user-path-start",
+                                center=[0, 0],
+                                radius=8,
+                                color="#1d4ed8",
+                                fill=True,
+                                fillColor="#ffffff",
+                                fillOpacity=1,
+                                weight=3,
+                                opacity=0,
+                            ),
+                            dl.CircleMarker(
+                                id="user-path-end",
+                                center=[0, 0],
+                                radius=8,
+                                color="#ef4444",
+                                fill=True,
+                                fillColor="#ef4444",
+                                fillOpacity=1,
+                                weight=3,
+                                opacity=0,
+                            ),
                             dl.LayerGroup(id="user-map-layer"),
                         ],
                     )
@@ -568,6 +627,25 @@ def build_user_page(app):
                                     ),
                                 ],
                             ),
+                        ],
+                    ),
+                ],
+            ),
+            html.Div(
+                className="user-map-legend",
+                children=[
+                    html.Div(
+                        className="user-map-legend-item",
+                        children=[
+                            html.Span(className="user-map-legend-swatch user-map-legend-swatch-distance"),
+                            html.Span("Distance seulement", className="user-map-legend-label"),
+                        ],
+                    ),
+                    html.Div(
+                        className="user-map-legend-item",
+                        children=[
+                            html.Span(className="user-map-legend-swatch user-map-legend-swatch-congestion"),
+                            html.Span("Distance + congestion", className="user-map-legend-label"),
                         ],
                     ),
                 ],
@@ -1374,13 +1452,32 @@ def build_layout(app):
             dcc.Store(id="user-path-store", data=None),
             dcc.Store(id="user-search-history-store", data=[]),
             dcc.Store(id="user-directions-open", data=False),
+            dcc.Store(id="user-geo-request", data=None),
+            dcc.Store(id="user-geo-store", data=None),
             dcc.Interval(id="user-map-interval", interval=10 * 1000, n_intervals=0),
             html.Div(id="user-welcome", style={"display": "none"}),
             html.Div(id="user-map-resize-signal", style={"display": "none"}),
+            dcc.Interval(id="splash-timer", interval=1500, n_intervals=0, disabled=True),
+            dcc.Store(id="splash-target", data=""),
+
+            # ===== SPLASH =====
+            html.Div(
+                id="page-splash",
+                className="splash-screen",
+                style={"display": "none"},
+                children=[
+                    html.Img(
+                        src=app.get_asset_url("icons/logo.png"),
+                        className="splash-logo",
+                        alt="Smart Traffic",
+                    )
+                ],
+            ),
 
             # ===== ADMIN CONTAINER =====
             html.Div(
                 id="admin-container",
+                style={"display": "none"},
                 children=[
                     build_top_navbar(app, "logout-btn"),
                     html.Div(

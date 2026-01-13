@@ -1,5 +1,3 @@
-# backend/services/redis_camera_service.py
-
 import json
 import math
 from datetime import datetime

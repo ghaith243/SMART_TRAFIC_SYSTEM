@@ -1,8 +1,5 @@
 ﻿import dash
-from flask import redirect
-
 from layouts import build_layout
-from dash import dcc
 
 app = dash.Dash(
     __name__,
@@ -14,11 +11,6 @@ app = dash.Dash(
 
 
 server = app.server
-
-
-@server.route("/")
-def _root_redirect():
-    return redirect("/login")
 
 
 app.layout = build_layout(app)

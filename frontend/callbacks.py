@@ -93,6 +93,17 @@ clientside_callback(
 )
 
 
+clientside_callback(
+    """
+    function(req) {
+        return window.dash_clientside.gmaps.get_position(req);
+    }
+    """,
+    Output("user-geo-store", "data"),
+    Input("user-geo-request", "data"),
+)
+
+
 @callback(
     Output("signup-title", "children"),
     Input("url", "pathname"),
@@ -101,6 +112,41 @@ def set_signup_title(pathname):
     if (pathname or "").startswith("/admin"):
         return "Hello Admin, Ready to Get Started?"
     return "Hello, Ready to Get Started?"
+
+
+@callback(
+    Output("page-splash", "style"),
+    Output("splash-timer", "disabled"),
+    Output("splash-target", "data"),
+    Input("url", "pathname"),
+    State("auth-token", "data"),
+    State("auth-role", "data"),
+)
+def toggle_splash(pathname, token, role):
+    hide = {"display": "none"}
+    show = {"display": "flex"}
+    if token:
+        return hide, True, ""
+    if pathname == "/":
+        return show, False, "/login"
+    if pathname == "/admin":
+        return show, False, "/admin/login"
+    return hide, True, ""
+
+
+@callback(
+    Output("url", "pathname", allow_duplicate=True),
+    Input("splash-timer", "n_intervals"),
+    State("splash-timer", "disabled"),
+    State("splash-target", "data"),
+    prevent_initial_call=True,
+)
+def splash_redirect(n_intervals, disabled, target):
+    if disabled or not target:
+        return dash.no_update
+    if not n_intervals:
+        return dash.no_update
+    return target
 
 
 # =========================
@@ -127,6 +173,10 @@ def route_visibility(pathname, token, role):
         if role == "admin":
             return show, hide, hide, hide
         return hide, hide, hide, show
+
+    # Not logged in -> show splash for root/admin
+    if pathname in ("/", "/admin"):
+        return hide, hide, hide, hide
 
     # Not logged in -> show signup only on signup URLs
     if pathname in ("/signup", "/admin/signup"):
@@ -359,12 +409,9 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
         )
 
     # -------- path overlay --------
-    path_polyline = None
-    path_outline = None
+    path_positions = []
     start_marker = None
     end_marker = None
-    path_positions = []
-    path_is_direct = False
     start_lat = None
     start_lon = None
     end_lat = None
@@ -399,6 +446,30 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
                 if lat is None or lon is None:
                     continue
                 path_positions.append([lat, lon])
+        if not path_positions:
+            start_node_id = path_data.get("start_node_id")
+            end_node_id = path_data.get("end_node_id")
+            if start_node_id and end_node_id and start_node_id != end_node_id:
+                try:
+                    resp = requests.post(
+                        f"{API_INTERNAL_URL}/map/path",
+                        json={
+                            "start_node_id": start_node_id,
+                            "end_node_id": end_node_id,
+                            "use_congestion": False,
+                        },
+                        timeout=5,
+                    )
+                    resp.raise_for_status()
+                    path_payload = resp.json() or {}
+                    for p in path_payload.get("path") or []:
+                        lat = safe_float(p.get("latitude") or p.get("lat"))
+                        lon = safe_float(p.get("longitude") or p.get("lon"))
+                        if lat is None or lon is None:
+                            continue
+                        path_positions.append([lat, lon])
+                except Exception:
+                    path_positions = path_positions
 
     if path_positions:
         if start_lat is None or start_lon is None:
@@ -406,59 +477,6 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
         if end_lat is None or end_lon is None:
             end_lat, end_lon = path_positions[-1]
 
-    if (
-        len(path_positions) < 2
-        and start_lat is not None
-        and start_lon is not None
-        and end_lat is not None
-        and end_lon is not None
-        and (start_lat != end_lat or start_lon != end_lon)
-    ):
-        path_positions = [[start_lat, start_lon], [end_lat, end_lon]]
-        path_is_direct = True
-
-    if path_positions:
-        outline_weight = 8 if path_is_direct else 10
-        line_weight = 12 if path_is_direct else 20
-        dash_pattern = "10,12" if path_is_direct else None
-        path_outline = dl.Polyline(
-            id="user-path-outline",
-            positions=path_positions,
-            color="#ffffff",
-            weight=outline_weight,
-            opacity=0.95,
-            dashArray=dash_pattern,
-        )
-        path_polyline = dl.Polyline(
-            id="user-path-line",
-            positions=path_positions,
-            color="#38bdf8",
-            weight=line_weight,
-            opacity=1,
-            dashArray=dash_pattern,
-        )
-
-    if start_lat is not None and start_lon is not None and end_lat is not None and end_lon is not None:
-        start_marker = dl.CircleMarker(
-            id="user-path-start",
-            center=[start_lat, start_lon],
-            radius=8,
-            color="#1d4ed8",
-            fill=True,
-            fillColor="#ffffff",
-            fillOpacity=1,
-            weight=3,
-        )
-        end_marker = dl.CircleMarker(
-            id="user-path-end",
-            center=[end_lat, end_lon],
-            radius=8,
-            color="#ef4444",
-            fill=True,
-            fillColor="#ef4444",
-            fillOpacity=1,
-            weight=3,
-        )
 
     # -------- center / zoom --------
     zoom = float(zoom_store or 12)
@@ -485,16 +503,109 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
         layer_children.extend(edge_polylines)
     if camera_markers:
         layer_children.extend(camera_markers)
-    if start_marker:
-        layer_children.append(start_marker)
-    if end_marker:
-        layer_children.append(end_marker)
-    if path_outline:
-        layer_children.append(path_outline)
-    if path_polyline:
-        layer_children.append(path_polyline)
-
     return layer_children, cameras, [center_lat, center_lon], zoom
+
+
+@callback(
+    Output("user-path-distance-line", "positions"),
+    Output("user-path-distance-outline", "positions"),
+    Output("user-path-congestion-line", "positions"),
+    Output("user-path-congestion-outline", "positions"),
+    Output("user-path-start", "center"),
+    Output("user-path-start", "opacity"),
+    Output("user-path-end", "center"),
+    Output("user-path-end", "opacity"),
+    Input("user-path-store", "data"),
+)
+def update_user_path_line(path_data):
+    distance_positions = []
+    congestion_positions = []
+    start_lat = None
+    start_lon = None
+    end_lat = None
+    end_lon = None
+    start_node_id = None
+    end_node_id = None
+
+    def parse_positions(items):
+        positions = []
+        for p in items or []:
+            if isinstance(p, (list, tuple)) and len(p) == 2:
+                lat = safe_float(p[0])
+                lon = safe_float(p[1])
+            elif isinstance(p, dict):
+                lat = safe_float(p.get("latitude") or p.get("lat"))
+                lon = safe_float(p.get("longitude") or p.get("lon"))
+            else:
+                continue
+            if lat is None or lon is None:
+                continue
+            positions.append([lat, lon])
+        return positions
+
+    def fetch_path(use_congestion):
+        try:
+            resp = requests.post(
+                f"{API_INTERNAL_URL}/map/path",
+                json={
+                    "start_node_id": start_node_id,
+                    "end_node_id": end_node_id,
+                    "use_congestion": use_congestion,
+                },
+                timeout=8,
+            )
+            resp.raise_for_status()
+            payload = resp.json() or {}
+        except Exception:
+            return []
+        return parse_positions(payload.get("path") or [])
+
+    if path_data:
+        start = path_data.get("start") or {}
+        end = path_data.get("end") or {}
+        start_lat = safe_float(start.get("lat"))
+        start_lon = safe_float(start.get("lon"))
+        end_lat = safe_float(end.get("lat"))
+        end_lon = safe_float(end.get("lon"))
+        start_node_id = path_data.get("start_node_id")
+        end_node_id = path_data.get("end_node_id")
+
+        distance_positions = parse_positions(path_data.get("path_positions") or [])
+        if not distance_positions:
+            distance_positions = parse_positions(path_data.get("path") or [])
+
+    if start_node_id and end_node_id and start_node_id != end_node_id:
+        fetched_distance = fetch_path(False)
+        if len(fetched_distance) >= 2:
+            distance_positions = fetched_distance
+        fetched_congestion = fetch_path(True)
+        if len(fetched_congestion) >= 2:
+            congestion_positions = fetched_congestion
+
+    if distance_positions:
+        if start_lat is None or start_lon is None:
+            start_lat, start_lon = distance_positions[0]
+        if end_lat is None or end_lon is None:
+            end_lat, end_lon = distance_positions[-1]
+    elif congestion_positions:
+        if start_lat is None or start_lon is None:
+            start_lat, start_lon = congestion_positions[0]
+        if end_lat is None or end_lon is None:
+            end_lat, end_lon = congestion_positions[-1]
+
+    if start_lat is not None and start_lon is not None and end_lat is not None and end_lon is not None:
+        return (
+            distance_positions,
+            distance_positions,
+            congestion_positions,
+            congestion_positions,
+            [start_lat, start_lon],
+            1,
+            [end_lat, end_lon],
+            1,
+        )
+
+    return [], [], [], [], dash.no_update, 0, dash.no_update, 0
 
 
 @callback(
@@ -565,6 +676,8 @@ def find_shortest_path(n_clicks, start_id, end_id):
         data["start"] = {"lat": start_lat, "lon": start_lon, "label": str(start_id)}
     if end_lat is not None and end_lon is not None:
         data["end"] = {"lat": end_lat, "lon": end_lon, "label": str(end_id)}
+    data["start_node_id"] = start_id
+    data["end_node_id"] = end_id
     data["path_positions"] = [
         [p.get("latitude"), p.get("longitude")]
         for p in (data.get("path") or [])
@@ -576,7 +689,8 @@ def find_shortest_path(n_clicks, start_id, end_id):
 
     length_m = data.get("total_length_m", 0.0)
     total_cost = data.get("total_cost", 0.0)
-    return data, f"Distance: {length_m} m | Cost: {total_cost}"
+    point_count = len(data.get("path_positions") or [])
+    return data, f"Distance: {length_m} m | Cost: {total_cost} | Points: {point_count}"
 
 
 def handle_logout(n_clicks_admin, n_clicks_user, pathname):
@@ -679,7 +793,37 @@ def hide_confirm_message(n_intervals, current_msg):
 @callback(
     Output("user-map-center", "data", allow_duplicate=True),
     Output("user-map-zoom", "data", allow_duplicate=True),
-    Output("user-location-search-error", "children"),
+    Output("user-location-search-error", "children", allow_duplicate=True),
+    Input("user-geo-store", "data"),
+    prevent_initial_call=True,
+)
+def apply_geo_position(geo):
+    if not geo:
+        return dash.no_update, dash.no_update, dash.no_update
+    if geo.get("error"):
+        return dash.no_update, dash.no_update, geo["error"]
+    lat = safe_float(geo.get("lat"))
+    lon = safe_float(geo.get("lon"))
+    if lat is None or lon is None:
+        return dash.no_update, dash.no_update, "Location unavailable."
+    return {"lat": lat, "lon": lon}, 15, ""
+
+
+@callback(
+    Output("user-geo-request", "data"),
+    Input({"type": "user-history-item", "index": "my-position"}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def request_geo_position(n_clicks):
+    if not n_clicks:
+        return dash.no_update
+    return {"request": time.time()}
+
+
+@callback(
+    Output("user-map-center", "data", allow_duplicate=True),
+    Output("user-map-zoom", "data", allow_duplicate=True),
+    Output("user-location-search-error", "children", allow_duplicate=True),
     Output("user-location-search", "value"),
     Output("user-search-history-store", "data"),
     Output("user-path-store", "data", allow_duplicate=True),
@@ -694,9 +838,20 @@ def hide_confirm_message(n_intervals, current_msg):
     State("user-directions-open", "data"),
     State("user-search-history-store", "data"),
     State("user-map-center", "data"),
+    State("user-geo-store", "data"),
     prevent_initial_call=True,
 )
-def search_location_on_map(n_clicks, n_submit, start_submit, query, start_query, directions_open, history, center_store):
+def search_location_on_map(
+    n_clicks,
+    n_submit,
+    start_submit,
+    query,
+    start_query,
+    directions_open,
+    history,
+    center_store,
+    geo_store,
+):
     if not n_clicks and not n_submit and not start_submit:
         return (
             dash.no_update,
@@ -780,14 +935,19 @@ def search_location_on_map(n_clicks, n_submit, start_submit, query, start_query,
 
         start_key = start_query.lower()
         if start_key in ("votre position", "your position"):
-            if isinstance(center_store, dict) and center_store.get("lat") and center_store.get("lon"):
+            geo_lat = safe_float((geo_store or {}).get("lat"))
+            geo_lon = safe_float((geo_store or {}).get("lon"))
+            if geo_lat is not None and geo_lon is not None:
+                start_lat = geo_lat
+                start_lon = geo_lon
+            elif isinstance(center_store, dict) and center_store.get("lat") and center_store.get("lon"):
                 start_lat = float(center_store["lat"])
                 start_lon = float(center_store["lon"])
             else:
                 return (
                     dash.no_update,
                     dash.no_update,
-                    "Position actuelle indisponible.",
+                    "Location unavailable.",
                     dash.no_update,
                     dash.no_update,
                     dash.no_update,
@@ -829,29 +989,16 @@ def search_location_on_map(n_clicks, n_submit, start_submit, query, start_query,
             zoom_level = 14
 
         try:
-            nodes_resp = requests.get(f"{API_INTERNAL_URL}/map/nodes", timeout=5)
-            nodes_resp.raise_for_status()
-            nodes = nodes_resp.json() or []
+            start_resp = requests.get(
+                f"{API_INTERNAL_URL}/map/nearest",
+                params={"lat": start_lat, "lon": start_lon},
+                timeout=15,
+            )
+            start_resp.raise_for_status()
+            start_node = start_resp.json() or {}
+            start_node_id = start_node.get("id")
         except Exception as e:
-            return (
-                {"lat": center_lat, "lon": center_lon},
-                zoom_level,
-                f"Nodes error: {e}",
-                query,
-                new_history,
-                base_path_data,
-                f"Nodes error: {e}",
-                dash.no_update,
-                dash.no_update,
-            )
-
-        nodes_with_geo = [
-            n
-            for n in nodes
-            if safe_float(n.get("latitude")) is not None and safe_float(n.get("longitude")) is not None
-        ]
-        if not nodes_with_geo:
-            msg = "Road nodes missing coordinates. Add lat/lon in road_nodes."
+            msg = f"Nodes error: {e}"
             return (
                 {"lat": center_lat, "lon": center_lon},
                 zoom_level,
@@ -864,8 +1011,29 @@ def search_location_on_map(n_clicks, n_submit, start_submit, query, start_query,
                 dash.no_update,
             )
 
-        start_node_id, _ = nearest_node_id(nodes_with_geo, start_lat, start_lon)
-        end_node_id, _ = nearest_node_id(nodes_with_geo, dest_lat, dest_lon)
+        try:
+            end_resp = requests.get(
+                f"{API_INTERNAL_URL}/map/nearest",
+                params={"lat": dest_lat, "lon": dest_lon, "exclude_id": start_node_id},
+                timeout=15,
+            )
+            end_resp.raise_for_status()
+            end_node = end_resp.json() or {}
+            end_node_id = end_node.get("id")
+        except Exception as e:
+            msg = f"Nodes error: {e}"
+            return (
+                {"lat": center_lat, "lon": center_lon},
+                zoom_level,
+                msg,
+                query,
+                new_history,
+                base_path_data,
+                msg,
+                start_node_id,
+                dash.no_update,
+            )
+
         base_path_data["start_node_id"] = start_node_id
         base_path_data["end_node_id"] = end_node_id
         if not start_node_id or not end_node_id:
@@ -881,27 +1049,6 @@ def search_location_on_map(n_clicks, n_submit, start_submit, query, start_query,
                 dash.no_update,
                 dash.no_update,
             )
-        if start_node_id == end_node_id:
-            end_node_id, _ = nearest_node_id(
-                nodes_with_geo,
-                dest_lat,
-                dest_lon,
-                exclude_ids={start_node_id},
-            )
-            base_path_data["end_node_id"] = end_node_id
-            if not end_node_id:
-                msg = "Start and end nodes must be different."
-                return (
-                    {"lat": center_lat, "lon": center_lon},
-                    zoom_level,
-                    msg,
-                    query,
-                    new_history,
-                    base_path_data,
-                    msg,
-                    start_node_id,
-                    end_node_id,
-                )
 
         try:
             resp = requests.post(
@@ -957,7 +1104,8 @@ def search_location_on_map(n_clicks, n_submit, start_submit, query, start_query,
         ]
         length_m = data.get("total_length_m", 0.0)
         total_cost = data.get("total_cost", 0.0)
-        result_msg = f"Distance: {length_m} m | Cost: {total_cost}"
+        point_count = len(data.get("path_positions") or [])
+        result_msg = f"Distance: {length_m} m | Cost: {total_cost} | Points: {point_count}"
         return (
             {"lat": center_lat, "lon": center_lon},
             zoom_level,
@@ -1190,7 +1338,10 @@ def safe_float(v):
     if v in (None, "", " "):
         return None
     try:
-        return float(v)
+        value = float(v)
+        if math.isnan(value):
+            return None
+        return value
     except (TypeError, ValueError):
         return None
 

@@ -16,6 +16,8 @@ def main():
                 if_not_exists => TRUE
             );
         """))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS idx_road_nodes_lat_lon ON road_nodes (latitude, longitude);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS idx_road_nodes_lon_lat ON road_nodes (longitude, latitude);"))
 
     print("[INIT_DB] Tables created/verified + Timescale hypertable ensured")
 
