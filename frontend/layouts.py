@@ -121,6 +121,23 @@ def build_sidebar(app):
                                 ],
                             ),
                         ),
+                        html.Li(
+                            className="menu-item",
+                            children=dcc.Link(
+                                id="nav-users",
+                                className="menu-link",
+                                href="/admin/users",
+                                children=[
+                                    html.Img(
+                                        id="ico-users",
+                                        src=app.get_asset_url("icons/profile.svg"),
+                                        className="nav-ico",
+                                        alt="Users icon",
+                                    ),
+                                    html.Span("Users", className="menu-label"),
+                                ],
+                            ),
+                        ),
                     ],
                 ),
             ),
@@ -374,7 +391,10 @@ def build_signup_page(app):
                                                         type="password",
                                                         placeholder=" ",
                                                     ),
-                                                    html.Label("Confirm Password", htmlFor="signup-confirm-password"),
+                                                    html.Label(
+                                                        "Confirm Password",
+                                                        htmlFor="signup-confirm-password",
+                                                    ),
                                                     html.Button(
                                                         html.I(className="eye-icon"),
                                                         id="signup-toggle-confirm",
@@ -504,12 +524,14 @@ def build_user_page(app):
                     )
                 ],
             ),
+
             html.Button(
                 "Fullscreen",
                 id="user-map-fullscreen-btn",
                 className="user-map-fullscreen-btn",
                 type="button",
             ),
+
             html.Div(
                 className="user-map-topbar",
                 children=[
@@ -526,7 +548,9 @@ def build_user_page(app):
                                             html.Div(
                                                 className="user-map-directions-row user-map-directions-row-start",
                                                 children=[
-                                                    html.Div(className="user-map-direction-dot user-map-direction-dot-start"),
+                                                    html.Div(
+                                                        className="user-map-direction-dot user-map-direction-dot-start"
+                                                    ),
                                                     dcc.Input(
                                                         id="user-location-start",
                                                         type="text",
@@ -539,7 +563,9 @@ def build_user_page(app):
                                             html.Div(
                                                 className="user-map-directions-row user-map-directions-row-end",
                                                 children=[
-                                                    html.Div(className="user-map-direction-dot user-map-direction-dot-end"),
+                                                    html.Div(
+                                                        className="user-map-direction-dot user-map-direction-dot-end"
+                                                    ),
                                                     html.Div(
                                                         className="user-map-search-input-wrap",
                                                         children=[
@@ -578,8 +604,14 @@ def build_user_page(app):
                                     ),
                                 ],
                             ),
-                            html.Span(id="user-location-search-error", className="user-map-search-error"),
-                            html.Div(id="user-search-history-list", className="user-map-history-list"),
+                            html.Span(
+                                id="user-location-search-error",
+                                className="user-map-search-error",
+                            ),
+                            html.Div(
+                                id="user-search-history-list",
+                                className="user-map-history-list",
+                            ),
                         ],
                     ),
                     html.Div(
@@ -631,6 +663,7 @@ def build_user_page(app):
                     ),
                 ],
             ),
+
             html.Div(
                 className="user-map-legend",
                 children=[
@@ -685,6 +718,7 @@ def build_user_page(app):
                     ),
                 ],
             ),
+
             html.Div(
                 className="user-map-panel user-map-panel-right",
                 children=[
@@ -740,10 +774,7 @@ def build_cameras_page():
                     html.Div(
                         className="camera-grid",
                         children=[
-                            html.Div(
-                                id="cameras-tiles",
-                                className="camera-grid-inner",
-                            ),
+                            html.Div(id="cameras-tiles", className="camera-grid-inner"),
                             html.Div(
                                 className="camera-tile add-tile",
                                 children=[
@@ -757,6 +788,74 @@ def build_cameras_page():
                                 ],
                             ),
                         ],
+                    ),
+                ],
+            )
+        ],
+    )
+
+
+def build_users_page():
+    return html.Div(
+        className="container",
+        children=[
+            html.Div(
+                className="card",
+                children=[
+                    html.Div(
+                        className="header",
+                        children=[
+                            html.H1("Users Management", className="title"),
+                            html.Div(
+                                className="btn-right",
+                                children=[
+                                    html.Div(
+                                        className="top-navbar__search-wrapper",
+                                        children=[
+                                            html.Div(
+                                                className="top-navbar__search-container",
+                                                children=[
+                                                    dcc.Input(
+                                                        id="users-search",
+                                                        type="search",
+                                                        placeholder="Search by username or email",
+                                                        className="top-navbar__search-input",
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="table-container",
+                        children=[
+                            html.Table(
+                                className="table",
+                                children=[
+                                    html.Thead(
+                                        html.Tr(
+                                            children=[
+                                                html.Th("ID"),
+                                                html.Th("Username"),
+                                                html.Th("Email"),
+                                                html.Th("Role"),
+                                                html.Th("Active"),
+                                                html.Th("Created At"),
+                                            ]
+                                        )
+                                    ),
+                                    html.Tbody(id="users-table-body", children=[]),
+                                ],
+                            )
+                        ],
+                    ),
+                    html.Div(
+                        id="users-pagination-wrapper",
+                        className="d-flex justify-content-center mt-4",
+                        children=[],
                     ),
                 ],
             )
@@ -1063,10 +1162,7 @@ def build_routes_feedback_modal():
                 className="modal swal-modal swal-modal--feedback",
                 children=[
                     html.Div(id="routes-feedback-icon", className="swal-icon"),
-                    html.Div(
-                        id="routes-feedback-message",
-                        className="swal-title",
-                    ),
+                    html.Div(id="routes-feedback-message", className="swal-title"),
                     html.Div(
                         className="swal-actions swal-actions--single",
                         children=[
@@ -1134,10 +1230,7 @@ def build_cameras_feedback_modal():
                 className="modal swal-modal swal-modal--feedback",
                 children=[
                     html.Div(id="cameras-feedback-icon", className="swal-icon"),
-                    html.Div(
-                        id="cameras-feedback-message",
-                        className="swal-title",
-                    ),
+                    html.Div(id="cameras-feedback-message", className="swal-title"),
                     html.Div(
                         className="swal-actions swal-actions--single",
                         children=[
@@ -1156,7 +1249,6 @@ def build_cameras_feedback_modal():
 
 
 def build_routes_page(app):
-    # (inchangé: ton admin routes)
     return html.Div(
         className="container",
         children=[
@@ -1236,185 +1328,6 @@ def build_routes_page(app):
                     ),
                 ],
             ),
-            # ---------- ADD ROUTE MODAL ----------
-            html.Div(
-                id="add-route-modal",
-                className="modal-overlay hidden",
-                children=[
-                    html.Div(
-                        className="modal",
-                        children=[
-                            html.Div(
-                                className="modal-header",
-                                children=[
-                                    html.H2("Add New Route", className="modal-title"),
-                                    html.Button(
-                                        id="close-add-route-modal-btn",
-                                        className="close-btn",
-                                        children="×",
-                                        type="button",
-                                    ),
-                                ],
-                            ),
-                            html.Form(
-                                children=[
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="add-route-id", type="text", placeholder=" "),
-                                            html.Label("Route ID (ex: R1)", htmlFor="add-route-id"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="add-route-name", type="text", placeholder=" "),
-                                            html.Label("Name", htmlFor="add-route-name"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="add-route-length", type="number", placeholder=" "),
-                                            html.Label("Length (km)", htmlFor="add-route-length"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="add-route-lanes", type="number", placeholder=" "),
-                                            html.Label("Lanes", htmlFor="add-route-lanes"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="add-route-priority", type="number", placeholder=" "),
-                                            html.Label("Priority", htmlFor="add-route-priority"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="add-route-description", type="text", placeholder=" "),
-                                            html.Label("Description", htmlFor="add-route-description"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-footer",
-                                        children=[
-                                            html.Button(
-                                                id="confirm-add-route-modal-btn",
-                                                type="button",
-                                                className="btn-btn btn-btn-primary",
-                                                children="Add Route",
-                                            ),
-                                            html.Button(
-                                                id="cancel-add-route-modal-btn",
-                                                type="button",
-                                                className="btn-btn btn-btn-secondary",
-                                                children="Cancel",
-                                            ),
-                                        ],
-                                    ),
-                                ]
-                            ),
-                        ],
-                    )
-                ],
-            ),
-            # ---------- EDIT ROUTE MODAL ----------
-            html.Div(
-                id="edit-route-modal",
-                className="modal-overlay hidden",
-                children=[
-                    html.Div(
-                        className="modal",
-                        children=[
-                            html.Div(
-                                className="modal-header",
-                                children=[
-                                    html.H2("Edit Route", className="modal-title"),
-                                    html.Button(
-                                        id="close-edit-route-modal-btn",
-                                        className="close-btn",
-                                        children="×",
-                                        type="button",
-                                    ),
-                                ],
-                            ),
-                            html.Form(
-                                children=[
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(
-                                                id="edit-route-id",
-                                                type="text",
-                                                placeholder=" ",
-                                                readOnly=True,
-                                            ),
-                                            html.Label("Route ID", htmlFor="edit-route-id"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="edit-route-name", type="text", placeholder=" "),
-                                            html.Label("Name", htmlFor="edit-route-name"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="edit-route-length", type="number", placeholder=" "),
-                                            html.Label("Length (km)", htmlFor="edit-route-length"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="edit-route-lanes", type="number", placeholder=" "),
-                                            html.Label("Lanes", htmlFor="edit-route-lanes"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="edit-route-priority", type="number", placeholder=" "),
-                                            html.Label("Priority", htmlFor="edit-route-priority"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-group",
-                                        children=[
-                                            dcc.Input(id="edit-route-description", type="text", placeholder=" "),
-                                            html.Label("Description", htmlFor="edit-route-description"),
-                                        ],
-                                    ),
-                                    html.Div(
-                                        className="form-footer",
-                                        children=[
-                                            html.Button(
-                                                id="confirm-edit-route-modal-btn",
-                                                type="button",
-                                                className="btn-btn btn-btn-primary",
-                                                children="Save Changes",
-                                            ),
-                                            html.Button(
-                                                id="cancel-edit-route-modal-btn",
-                                                type="button",
-                                                className="btn-btn btn-btn-secondary",
-                                                children="Cancel",
-                                            ),
-                                        ],
-                                    ),
-                                ]
-                            ),
-                        ],
-                    )
-                ],
-            ),
         ],
     )
 
@@ -1423,7 +1336,6 @@ def build_layout(app):
     return html.Div(
         className="app-root",
         children=[
-            # SPA: PAS de refresh
             dcc.Location(id="url", refresh=False),
 
             # Stores auth
@@ -1433,6 +1345,7 @@ def build_layout(app):
 
             # Admin stores
             dcc.Store(id="current-page", data=1),
+            dcc.Store(id="users-current-page", data=1),
             dcc.Store(id="signup-msg-timer", data=0),
             dcc.Store(id="pending-delete-route-id"),
             dcc.Store(id="pending-delete-camera-code"),
@@ -1444,7 +1357,7 @@ def build_layout(app):
             html.Div(id="cameras-action-done", style={"display": "none"}),
 
             # USER MAP stores
-            dcc.Store(id="user-map-center", data={"lat": 36.8065, "lon": 10.1815}),  # Tunis default
+            dcc.Store(id="user-map-center", data={"lat": 36.8065, "lon": 10.1815}),
             dcc.Store(id="user-map-zoom", data=12),
             dcc.Store(id="user-map-fullscreen", data=False),
             dcc.Store(id="selected-camera", data=None),
@@ -1495,6 +1408,11 @@ def build_layout(app):
                                         children=build_cameras_page(),
                                         style={"display": "none"},
                                     ),
+                                    html.Div(
+                                        id="page-users",
+                                        children=build_users_page(),
+                                        style={"display": "none"},
+                                    ),
                                 ],
                             ),
                         ],
@@ -1516,9 +1434,7 @@ def build_layout(app):
             html.Div(
                 id="user-container",
                 style={"display": "none"},
-                children=[
-                    html.Div(id="page-user-home", children=build_user_page(app)),
-                ],
+                children=[html.Div(id="page-user-home", children=build_user_page(app))],
             ),
         ],
     )

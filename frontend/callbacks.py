@@ -2,6 +2,7 @@ import math
 import re
 import time
 import requests
+from urllib.parse import quote
 
 import dash
 from dash import clientside_callback
@@ -41,25 +42,33 @@ def toggle_sidebar(n_clicks):
 @callback(
     Output("page-routes", "style"),
     Output("page-cameras", "style"),
+    Output("page-users", "style"),
     Input("url", "pathname"),
 )
 def switch_admin_pages(pathname):
+    show = {"display": "block"}
+    hide = {"display": "none"}
     if pathname == "/admin/cameras":
-        return {"display": "none"}, {"display": "block"}
-    return {"display": "block"}, {"display": "none"}
+        return hide, show, hide
+    if pathname == "/admin/users":
+        return hide, hide, show
+    return show, hide, hide
 
 
 @callback(
     Output("nav-routes", "className"),
     Output("nav-cameras", "className"),
+    Output("nav-users", "className"),
     Input("url", "pathname"),
 )
 def set_active_link(pathname):
     routes_active = pathname in ("/admin/routes", "/admin", "/admin/")
     cameras_active = pathname == "/admin/cameras"
+    users_active = pathname == "/admin/users"
     return (
         "menu-link active" if routes_active else "menu-link",
         "menu-link active" if cameras_active else "menu-link",
+        "menu-link active" if users_active else "menu-link",
     )
 
 
@@ -151,9 +160,6 @@ def splash_redirect(n_intervals, disabled, target):
 
 # =========================
 #   ROUTING (VISIBILITY)
-#   - SPA (no refresh)
-#   - user login: /login
-#   - admin login: /admin/login
 # =========================
 @callback(
     Output("admin-container", "style"),
@@ -188,9 +194,6 @@ def route_visibility(pathname, token, role):
 
 # =========================
 #   AUTH
-#   - login POST /auth/login
-#   - signup POST /auth/signup
-#   - redirect by updating url.pathname (SPA)
 # =========================
 @callback(
     Output("auth-token", "data", allow_duplicate=True),
@@ -324,7 +327,21 @@ def update_user_welcome(username):
     return ""
 
 
-DEFAULT_MAP_CENTER = (36.8065, 10.1815)
+# =========================================================
+# USER MAP (Leaflet)
+# =========================================================
+DEFAULT_MAP_CENTER = (36.8090, 10.1590)
+
+CAMERA_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>"
+    "<rect x='4' y='10' width='18' height='12' rx='3' fill='#1D4ED8'/>"
+    "<circle cx='13' cy='16' r='4.5' fill='#E0F2FE'/>"
+    "<circle cx='13' cy='16' r='2.2' fill='#1D4ED8'/>"
+    "<path d='M22 12L28 9V23L22 20V12Z' fill='#3B82F6'/>"
+    "</svg>"
+)
+CAMERA_SVG_URI = f"data:image/svg+xml;utf8,{quote(CAMERA_SVG)}"
+
 
 @callback(
     Output("user-map-layer", "children"),
@@ -391,6 +408,7 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
         "iconAnchor": [17, 34],
         "className": "user-camera-icon",
     }
+
     for cam in cameras:
         lat = safe_float(cam.get("location_lat"))
         lon = safe_float(cam.get("location_lon"))
@@ -398,6 +416,7 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
             continue
         cam_lats.append(lat)
         cam_lons.append(lon)
+
         code = cam.get("camera_code") or ""
         camera_markers.append(
             dl.Marker(
@@ -416,6 +435,7 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
     start_lon = None
     end_lat = None
     end_lon = None
+
     if path_data:
         start = path_data.get("start") or {}
         end = path_data.get("end") or {}
@@ -481,12 +501,10 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
     # -------- center / zoom --------
     zoom = float(zoom_store or 12)
 
-    # si user a fait une recherche -> on utilise center_store
     if isinstance(center_store, dict) and center_store.get("lat") is not None and center_store.get("lon") is not None:
         center_lat = float(center_store["lat"])
         center_lon = float(center_store["lon"])
     else:
-        # sinon centre auto (comme avant)
         center_lat, center_lon = DEFAULT_MAP_CENTER
         if cam_lats:
             center_lat = sum(cam_lats) / len(cam_lats)
@@ -620,10 +638,7 @@ def load_path_nodes(_):
         resp.raise_for_status()
         nodes = resp.json()
         options = [
-            {
-                "label": f"{n.get('code')} - {n.get('name') or n.get('code')}",
-                "value": n.get("id"),
-            }
+            {"label": f"{n.get('code')} - {n.get('name') or n.get('code')}", "value": n.get("id")}
             for n in nodes
         ]
     except Exception:
@@ -668,10 +683,12 @@ def find_shortest_path(n_clicks, start_id, end_id):
     node_lookup = {n.get("id"): n for n in nodes}
     start_node = node_lookup.get(start_id) or {}
     end_node = node_lookup.get(end_id) or {}
+
     start_lat = safe_float(start_node.get("latitude"))
     start_lon = safe_float(start_node.get("longitude"))
     end_lat = safe_float(end_node.get("latitude"))
     end_lon = safe_float(end_node.get("longitude"))
+
     if start_lat is not None and start_lon is not None:
         data["start"] = {"lat": start_lat, "lon": start_lon, "label": str(start_id)}
     if end_lat is not None and end_lon is not None:
@@ -786,8 +803,10 @@ def hide_confirm_message(n_intervals, current_msg):
     if current_msg:
         return "", True
     return dash.no_update, True
+
+
 # =========================================================
-# USER MAP (IMPORTANT PART)
+# USER MAP SEARCH + DIRECTIONS
 # =========================================================
 
 @callback(
@@ -894,6 +913,7 @@ def search_location_on_map(
             )
 
         dest_lat, dest_lon, display_name = dest_result
+
         entry = {"title": query.strip(), "subtitle": display_name}
         history = history or []
         seen = {entry["title"].lower()}
@@ -978,9 +998,11 @@ def search_location_on_map(
             "start_node_id": None,
             "end_node_id": None,
         }
+
         center_lat = (start_lat + dest_lat) / 2.0
         center_lon = (start_lon + dest_lon) / 2.0
         dist_m = haversine_m(start_lat, start_lon, dest_lat, dest_lon)
+
         if dist_m <= 1000:
             zoom_level = 16
         elif dist_m <= 3000:
@@ -1036,6 +1058,7 @@ def search_location_on_map(
 
         base_path_data["start_node_id"] = start_node_id
         base_path_data["end_node_id"] = end_node_id
+
         if not start_node_id or not end_node_id:
             msg = "No road nodes near your points."
             return (
@@ -1102,6 +1125,7 @@ def search_location_on_map(
             for p in (data.get("path") or [])
             if p.get("latitude") is not None and p.get("longitude") is not None
         ]
+
         length_m = data.get("total_length_m", 0.0)
         total_cost = data.get("total_cost", 0.0)
         point_count = len(data.get("path_positions") or [])
@@ -1183,12 +1207,7 @@ def render_search_history(history, directions_open):
     if not items:
         return html.Div("No recent searches yet.", className="user-map-history-empty")
 
-    items.append(
-        html.Div(
-            "Autres adresses recentes",
-            className="user-map-history-footer",
-        )
-    )
+    items.append(html.Div("Autres adresses recentes", className="user-map-history-footer"))
     return items
 
 
@@ -1272,12 +1291,9 @@ def select_camera_from_map(_clicks, cameras_cache, selected_camera):
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
     code = trig.get("index") or ""
-    name_hint = None
-    route_hint = None
     if not code:
         return dash.no_update, "Select a camera", "", {"display": "none"}, "No camera code.", {"display": "none"}
 
-    # find full cam object from cache (optional)
     cam_obj = None
     for c in (cameras_cache or []):
         c_code = c.get("camera_code") or c.get("code")
@@ -1287,10 +1303,17 @@ def select_camera_from_map(_clicks, cameras_cache, selected_camera):
 
     current_code = (selected_camera or {}).get("camera_code")
     if current_code == code:
-        return None, "Select a camera", "", {"display": "none"}, "Click on a camera marker to view the detection stream.", {"display": "none"}
+        return (
+            None,
+            "Select a camera",
+            "",
+            {"display": "none"},
+            "Click on a camera marker to view the detection stream.",
+            {"display": "none"},
+        )
 
-    name = (cam_obj or {}).get("name") or name_hint or code
-    route_id = (cam_obj or {}).get("route_id") or route_hint or "N/A"
+    name = (cam_obj or {}).get("name") or code
+    route_id = (cam_obj or {}).get("route_id") or "N/A"
     is_active = (cam_obj or {}).get("is_active")
     status = "Active" if is_active else "Inactive"
     congestion = (cam_obj or {}).get("congestion_level")
@@ -1304,6 +1327,7 @@ def select_camera_from_map(_clicks, cameras_cache, selected_camera):
 
     stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream"
     return {"camera_code": code}, f"{name} ({code})", stream_url, {"display": "block"}, meta, {"display": "block"}
+
 
 # =========================
 #   HELPERS
@@ -1581,9 +1605,7 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     if not page_routes:
         table_rows = [
             html.Tr(
-                children=[
-                    html.Td("No routes found", colSpan=7, style={"textAlign": "center"}),
-                ]
+                children=[html.Td("No routes found", colSpan=7, style={"textAlign": "center"})]
             )
         ]
     else:
@@ -1684,6 +1706,158 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
 
 
 # =========================
+#   USERS TABLE
+# =========================
+@callback(
+    Output("users-table-body", "children"),
+    Output("users-pagination-wrapper", "children"),
+    Output("users-current-page", "data"),
+    Input("users-search", "value"),
+    Input({"type": "users-page-control", "index": ALL}, "n_clicks"),
+    Input("url", "pathname"),
+    State("users-current-page", "data"),
+)
+def update_users_table(search_value, page_clicks, pathname, current_page):
+    if pathname != "/admin/users":
+        return dash.no_update, dash.no_update, dash.no_update
+
+    try:
+        resp = requests.get(f"{API_INTERNAL_URL}/users/", timeout=3)
+        resp.raise_for_status()
+        users = resp.json() or []
+    except Exception as e:
+        error_row = html.Tr(
+            children=[
+                html.Td(
+                    f"Error loading users from backend: {e}",
+                    colSpan=6,
+                    style={"textAlign": "center", "color": "red"},
+                )
+            ]
+        )
+        return [error_row], [], current_page or 1
+
+    filtered = [u for u in users if (u.get("role") or "").lower() != "admin"]
+
+    if search_value:
+        s = search_value.lower()
+        filtered = [
+            u
+            for u in filtered
+            if s in str(u.get("id") or "").lower()
+            or s in (u.get("username") or "").lower()
+            or s in (u.get("email") or "").lower()
+        ]
+
+    total = len(filtered)
+    total_pages = max(1, math.ceil(total / PAGE_SIZE))
+
+    triggered = ctx.triggered_id
+    new_page = current_page or 1
+
+    if isinstance(triggered, dict) and triggered.get("type") == "users-page-control":
+        control = triggered.get("index")
+        if control == "prev":
+            new_page = max(1, new_page - 1)
+        elif control == "next":
+            new_page = min(total_pages, new_page + 1)
+        else:
+            try:
+                num = int(control)
+                if 1 <= num <= total_pages:
+                    new_page = num
+            except (TypeError, ValueError):
+                pass
+    elif triggered in ("users-search", "url"):
+        new_page = 1
+    else:
+        new_page = max(1, min(new_page, total_pages))
+
+    start = (new_page - 1) * PAGE_SIZE
+    end = start + PAGE_SIZE
+    page_users = filtered[start:end]
+
+    if not page_users:
+        table_rows = [
+            html.Tr(
+                children=[html.Td("No users found", colSpan=6, style={"textAlign": "center"})]
+            )
+        ]
+    else:
+        table_rows = []
+        for u in page_users:
+            is_active = u.get("is_active")
+            active_label = "Yes" if is_active is True else "No" if is_active is False else ""
+            table_rows.append(
+                html.Tr(
+                    children=[
+                        html.Td(u.get("id") or ""),
+                        html.Td(u.get("username") or ""),
+                        html.Td(u.get("email") or ""),
+                        html.Td(u.get("role") or ""),
+                        html.Td(active_label),
+                        html.Td(u.get("created_at") or ""),
+                    ]
+                )
+            )
+
+    if total <= PAGE_SIZE:
+        pagination_children = []
+    else:
+        pages_to_show = compute_pages_to_show(total_pages, new_page)
+        pagination_children = html.Nav(
+            children=[
+                html.Ul(
+                    className="pagination",
+                    children=[
+                        html.Li(
+                            className="page-item disabled" if new_page == 1 else "page-item",
+                            children=html.Button(
+                                "Previous",
+                                className="page-link",
+                                id={"type": "users-page-control", "index": "prev"},
+                            ),
+                        ),
+                        *[
+                            html.Li(
+                                className=(
+                                    "page-item disabled"
+                                    if p == "..."
+                                    else "page-item active"
+                                    if p == new_page
+                                    else "page-item"
+                                ),
+                                children=(
+                                    html.Span("...", className="page-link")
+                                    if p == "..."
+                                    else html.Button(
+                                        str(p),
+                                        className="page-link",
+                                        id={"type": "users-page-control", "index": p},
+                                    )
+                                ),
+                            )
+                            for p in pages_to_show
+                        ],
+                        html.Li(
+                            className="page-item disabled"
+                            if new_page == total_pages
+                            else "page-item",
+                            children=html.Button(
+                                "Next",
+                                className="page-link",
+                                id={"type": "users-page-control", "index": "next"},
+                            ),
+                        ),
+                    ],
+                )
+            ]
+        )
+
+    return table_rows, pagination_children, new_page
+
+
+# =========================
 #   CAMERAS GRID
 # =========================
 @callback(
@@ -1706,11 +1880,7 @@ def update_camera_tiles(n_intervals, action_done):
                         children=[
                             html.Div(
                                 f"Error loading cameras: {e}",
-                                style={
-                                    "color": "white",
-                                    "padding": "1rem",
-                                    "textAlign": "center",
-                                },
+                                style={"color": "white", "padding": "1rem", "textAlign": "center"},
                             )
                         ],
                     )
@@ -1737,11 +1907,7 @@ def update_camera_tiles(n_intervals, action_done):
                         children=[
                             html.Div(
                                 "No cameras found.",
-                                style={
-                                    "color": "white",
-                                    "padding": "1rem",
-                                    "textAlign": "center",
-                                },
+                                style={"color": "white", "padding": "1rem", "textAlign": "center"},
                             )
                         ],
                     )
@@ -1881,7 +2047,6 @@ def routes_crud_actions(
                 else:
                     err_detail = resp.text
         except Exception as e:
-            print("Error creating route:", e)
             err_detail = str(e)
             ok = False
 
@@ -1942,7 +2107,6 @@ def routes_crud_actions(
                     else:
                         err_detail = resp.text
             except Exception as e:
-                print("Error updating route:", e)
                 err_detail = str(e)
                 ok = False
 
@@ -2036,8 +2200,7 @@ def confirm_delete_route(n, pending_route_id):
     try:
         resp = requests.delete(f"{API_INTERNAL_URL}/routes/{pending_route_id}", timeout=2)
         ok = resp.status_code in (200, 204)
-    except Exception as e:
-        print("Error deleting route:", e)
+    except Exception:
         ok = False
 
     if ok:
@@ -2051,6 +2214,7 @@ def confirm_delete_route(n, pending_route_id):
             False,
             0,
         )
+
     return (
         str(time.time()),
         "modal-overlay hidden swal-overlay",
@@ -2228,8 +2392,7 @@ def cameras_update_delete_actions(
             try:
                 resp = requests.put(f"{API_INTERNAL_URL}/cameras/{camera_code}", json=payload, timeout=2)
                 ok = 200 <= resp.status_code < 300
-            except Exception as e:
-                print("Error updating camera:", e)
+            except Exception:
                 ok = False
 
             if ok:
@@ -2241,6 +2404,7 @@ def cameras_update_delete_actions(
                     False,
                     0,
                 )
+
             return (
                 str(time.time()),
                 "modal-overlay swal-overlay swal--error",
@@ -2313,7 +2477,6 @@ def create_camera(n, code, name, route_id, source_type, source_url, location_lat
             else:
                 err_detail = resp.text
     except Exception as e:
-        print("Error creating camera:", e)
         err_detail = str(e)
         ok = False
 
@@ -2326,6 +2489,7 @@ def create_camera(n, code, name, route_id, source_type, source_url, location_lat
             False,
             0,
         )
+
     message = f"Failed to create camera {code}."
     if err_detail:
         message = f"{message} {err_detail}"
@@ -2403,8 +2567,7 @@ def confirm_delete_camera(n, pending_camera_code):
     try:
         resp = requests.delete(f"{API_INTERNAL_URL}/cameras/{pending_camera_code}", timeout=2)
         ok = resp.status_code in (200, 204)
-    except Exception as e:
-        print("Error deleting camera:", e)
+    except Exception:
         ok = False
 
     if ok:
@@ -2418,6 +2581,7 @@ def confirm_delete_camera(n, pending_camera_code):
             False,
             0,
         )
+
     return (
         str(time.time()),
         "modal-overlay hidden swal-overlay",
@@ -2462,3 +2626,154 @@ def autoclose_cameras_feedback(n, modal_class, status):
         return "modal-overlay hidden swal-overlay", None, True
 
     return dash.no_update, dash.no_update, dash.no_update
+# =========================
+#   USERS TABLE
+# =========================
+@callback(
+    Output("users-table-body", "children"),
+    Output("users-pagination-wrapper", "children"),
+    Output("users-current-page", "data"),
+    Input("users-search", "value"),
+    Input({"type": "users-page-control", "index": ALL}, "n_clicks"),
+    Input("url", "pathname"),
+    State("users-current-page", "data"),
+)
+def update_users_table(search_value, page_clicks, pathname, current_page):
+    if pathname != "/admin/users":
+        return dash.no_update, dash.no_update, dash.no_update
+
+    try:
+        resp = requests.get(f"{API_INTERNAL_URL}/users/", timeout=3)
+        resp.raise_for_status()
+        users = resp.json() or []
+    except Exception as e:
+        error_row = html.Tr(
+            children=[
+                html.Td(
+                    f"Error loading users from backend: {e}",
+                    colSpan=6,
+                    style={"textAlign": "center", "color": "red"},
+                )
+            ]
+        )
+        return [error_row], [], current_page or 1
+
+    filtered = [u for u in users if (u.get("role") or "").lower() != "admin"]
+
+    if search_value:
+        s = search_value.lower()
+        filtered = [
+            u
+            for u in filtered
+            if s in str(u.get("id") or "").lower()
+            or s in (u.get("username") or "").lower()
+            or s in (u.get("email") or "").lower()
+        ]
+
+    total = len(filtered)
+    total_pages = max(1, math.ceil(total / PAGE_SIZE))
+
+    triggered = ctx.triggered_id
+    new_page = current_page or 1
+
+    if isinstance(triggered, dict) and triggered.get("type") == "users-page-control":
+        control = triggered.get("index")
+        if control == "prev":
+            new_page = max(1, new_page - 1)
+        elif control == "next":
+            new_page = min(total_pages, new_page + 1)
+        else:
+            try:
+                num = int(control)
+                if 1 <= num <= total_pages:
+                    new_page = num
+            except (TypeError, ValueError):
+                pass
+    elif triggered in ("users-search", "url"):
+        new_page = 1
+    else:
+        new_page = max(1, min(new_page, total_pages))
+
+    start = (new_page - 1) * PAGE_SIZE
+    end = start + PAGE_SIZE
+    page_users = filtered[start:end]
+
+    if not page_users:
+        table_rows = [
+            html.Tr(
+                children=[html.Td("No users found", colSpan=6, style={"textAlign": "center"})]
+            )
+        ]
+    else:
+        table_rows = []
+        for u in page_users:
+            is_active = u.get("is_active")
+            active_label = "Yes" if is_active is True else "No" if is_active is False else ""
+            table_rows.append(
+                html.Tr(
+                    children=[
+                        html.Td(u.get("id") or ""),
+                        html.Td(u.get("username") or ""),
+                        html.Td(u.get("email") or ""),
+                        html.Td(u.get("role") or ""),
+                        html.Td(active_label),
+                        html.Td(u.get("created_at") or ""),
+                    ]
+                )
+            )
+
+    if total <= PAGE_SIZE:
+        pagination_children = []
+    else:
+        pages_to_show = compute_pages_to_show(total_pages, new_page)
+        pagination_children = html.Nav(
+            children=[
+                html.Ul(
+                    className="pagination",
+                    children=[
+                        html.Li(
+                            className="page-item disabled" if new_page == 1 else "page-item",
+                            children=html.Button(
+                                "Previous",
+                                className="page-link",
+                                id={"type": "users-page-control", "index": "prev"},
+                            ),
+                        ),
+                        *[
+                            html.Li(
+                                className=(
+                                    "page-item disabled"
+                                    if p == "..."
+                                    else "page-item active"
+                                    if p == new_page
+                                    else "page-item"
+                                ),
+                                children=(
+                                    html.Span("...", className="page-link")
+                                    if p == "..."
+                                    else html.Button(
+                                        str(p),
+                                        className="page-link",
+                                        id={"type": "users-page-control", "index": p},
+                                    )
+                                ),
+                            )
+                            for p in pages_to_show
+                        ],
+                        html.Li(
+                            className="page-item disabled"
+                            if new_page == total_pages
+                            else "page-item",
+                            children=html.Button(
+                                "Next",
+                                className="page-link",
+                                id={"type": "users-page-control", "index": "next"},
+                            ),
+                        ),
+                    ],
+                )
+            ]
+        )
+
+    return table_rows, pagination_children, new_page
+
