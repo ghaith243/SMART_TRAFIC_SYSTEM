@@ -31,7 +31,7 @@ def signup(user_in: schemas.UserCreate, db: Session = Depends(get_db)):
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Ce nom d'utilisateur ou cet email existe déjà.",
+            detail="This username or email already exists!",
         )
 
     new_user = models.User(
@@ -64,7 +64,7 @@ def login(credentials: schemas.UserLogin, db: Session = Depends(get_db)):
     if not user or not user.is_active or not verify_password(credentials.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Identifiants invalides ou compte inactif.",
+            detail="Invalid credentials or inactive account!",
         )
 
     token = create_access_token(username=user.username, role=user.role)

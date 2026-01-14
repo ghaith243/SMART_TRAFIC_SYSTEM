@@ -135,7 +135,7 @@ class TrafficIncident(Base):
     
     id = Column(Integer, primary_key=True, autoincrement=True)
     route_id = Column(String, ForeignKey('routes.id'), nullable=False)
-    incident_type = Column(String, nullable=False)  # 'congestion_spike', 'blocked_road', ...
+    incident_type = Column(String, nullable=False) 
     severity = Column(String, nullable=False)       # 'low', 'medium', 'high', 'critical'
     message = Column(String, nullable=False)
     detected_at = Column(DateTime, nullable=False)
@@ -173,7 +173,7 @@ class RoadNode(Base):
     __tablename__ = 'road_nodes'
     
     id = Column(Integer, primary_key=True, autoincrement=True)
-    code = Column(String, unique=True, nullable=False)  # ex: 'A', 'B', 'C'
+    code = Column(String, unique=True, nullable=False)  
     name = Column(String)
     latitude = Column(Float)
     longitude = Column(Float)

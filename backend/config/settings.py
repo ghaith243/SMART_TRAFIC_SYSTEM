@@ -1,9 +1,8 @@
-# backend/config/settings.py
 import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent.parent  # dossier backend/
+BASE_DIR = Path(__file__).resolve().parent.parent 
 
 ENV_PATH = BASE_DIR.parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
@@ -21,7 +20,6 @@ DATABASE_URL = os.getenv(
 )
 
 # ---------- CORS ----------
-# Priorité à l'env, fallback sur localhost
 CORS_ORIGINS = _csv_env(
     "BACKEND_CORS_ORIGINS",
     "http://127.0.0.1:8050,http://localhost:8050",
@@ -49,6 +47,5 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 STATIC_DIR = BASE_DIR / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
-# si VIDEO_BASE_PATH env est défini => on l'utilise, sinon default
 VIDEO_BASE_PATH = Path(os.getenv("VIDEO_BASE_PATH", str(STATIC_DIR / "videos")))
 VIDEO_BASE_PATH.mkdir(parents=True, exist_ok=True)

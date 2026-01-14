@@ -2,21 +2,21 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# dépendances système utiles pour opencv-headless
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements_api.txt .
 
-# Utiliser l’index simple + trusted hosts pour éviter les réponses JSON non valides via proxy/miroir.
+
 ENV PIP_INDEX_URL=https://pypi.org/simple \
     PIP_TRUSTED_HOST=pypi.org \
     PIP_DEFAULT_TIMEOUT=1000 \
     PIP_NO_CACHE_DIR=1
 RUN pip install --retries 5 -r requirements_api.txt
 
-# copy du code (context = ./backend)
+
 COPY . /app/backend
 
 ENV PYTHONPATH=/app

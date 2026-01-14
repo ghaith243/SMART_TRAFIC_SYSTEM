@@ -1,11 +1,9 @@
-# backend/analysis/yolo_detector.py
 from typing import List, Dict
 
 import cv2
 import torch
 from ultralytics import YOLO
 
-# Véhicules COCO (sans piétons). Ajoute "bicycle" si tu veux aussi les vélos.
 VEHICLE_CLASSES = {"car", "truck", "bus", "motorcycle"}
 
 
@@ -15,9 +13,9 @@ class YoloVehicleDetector:
         model_path: str = "yolov8s.pt",
         conf: float = 0.25,
         iou: float = 0.5,
-        imgsz: int = 640,          # ✅ plus rapide
+        imgsz: int = 640,          
         min_box_area: int = 900,
-        device: str = "auto",      # ✅ auto (cpu/gpu)
+        device: str = "auto",      
     ):
         self.model = YOLO(model_path)
         self.conf = float(conf)
@@ -28,15 +26,12 @@ class YoloVehicleDetector:
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = device
 
-        # Récupération robuste des noms de classes (dict ou list)
         names = self.model.names
         if isinstance(names, dict):
             id_to_name = names
         else:
-            # list -> dict
             id_to_name = {i: n for i, n in enumerate(names)}
 
-        # IDs des classes véhicules (filtrage directement dans predict)
         self.vehicle_class_ids = [
             cls_id for cls_id, name in id_to_name.items()
             if name in VEHICLE_CLASSES
@@ -56,7 +51,7 @@ class YoloVehicleDetector:
             conf=self.conf,
             iou=self.iou,
             imgsz=self.imgsz,
-            classes=self.vehicle_class_ids,  # ✅ exclut person dès l’inférence
+            classes=self.vehicle_class_ids, 
             device=self.device,
             verbose=False,
         )
@@ -70,7 +65,6 @@ class YoloVehicleDetector:
 
                 x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
 
-                # Filtre anti-faux positifs (bbox trop petite)
                 if (x2 - x1) * (y2 - y1) < self.min_box_area:
                     continue
 

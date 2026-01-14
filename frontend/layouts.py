@@ -554,7 +554,7 @@ def build_user_page(app):
                                                     dcc.Input(
                                                         id="user-location-start",
                                                         type="text",
-                                                        placeholder="Choisissez un point de depart ou cliquez",
+                                                        placeholder="Choose a start point or click",
                                                         className="user-map-start-input",
                                                         value="",
                                                     ),
@@ -572,7 +572,7 @@ def build_user_page(app):
                                                             dcc.Input(
                                                                 id="user-location-search",
                                                                 type="text",
-                                                                placeholder="Rechercher dans Google Maps",
+                                                                placeholder="Search in Google Maps",
                                                                 className="user-map-search-input",
                                                                 value="",
                                                             ),
@@ -671,7 +671,7 @@ def build_user_page(app):
                         className="user-map-legend-item",
                         children=[
                             html.Span(className="user-map-legend-swatch user-map-legend-swatch-distance"),
-                            html.Span("Distance seulement", className="user-map-legend-label"),
+                            html.Span("Distance only", className="user-map-legend-label"),
                         ],
                     ),
                     html.Div(
@@ -679,41 +679,6 @@ def build_user_page(app):
                         children=[
                             html.Span(className="user-map-legend-swatch user-map-legend-swatch-congestion"),
                             html.Span("Distance + congestion", className="user-map-legend-label"),
-                        ],
-                    ),
-                ],
-            ),
-            html.Div(
-                className="user-map-panel user-map-panel-left",
-                children=[
-                    html.Div(
-                        className="user-path-card",
-                        children=[
-                            html.Div("Shortest Path", className="user-panel-title"),
-                            html.Div(
-                                className="user-path-controls",
-                                children=[
-                                    dcc.Dropdown(
-                                        id="path-start-node",
-                                        options=[],
-                                        placeholder="Start node",
-                                        clearable=True,
-                                    ),
-                                    dcc.Dropdown(
-                                        id="path-end-node",
-                                        options=[],
-                                        placeholder="End node",
-                                        clearable=True,
-                                    ),
-                                    html.Button(
-                                        "Find",
-                                        id="path-find-btn",
-                                        className="user-path-btn",
-                                        type="button",
-                                    ),
-                                ],
-                            ),
-                            html.Div(id="path-result", className="user-path-result"),
                         ],
                     ),
                 ],
@@ -729,6 +694,7 @@ def build_user_page(app):
                         children=[
                             html.Div(
                                 className="user-camera-header",
+                                style={"display": "none"},
                                 children=[
                                     html.H3(id="selected-camera-title", children="Select a camera"),
                                 ],
@@ -741,13 +707,13 @@ def build_user_page(app):
                                         src="",
                                         className="user-stream-video",
                                         style={"display": "none"},
-                                        alt="camera stream",
                                     )
                                 ],
                             ),
                             html.Div(
                                 id="selected-camera-meta",
                                 className="user-stream-meta",
+                                style={"display": "none"},
                                 children="Click on a camera marker to view the detection stream.",
                             ),
                         ],

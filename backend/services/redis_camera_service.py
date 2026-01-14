@@ -11,10 +11,10 @@ from ..schemas.camera_schemas import CameraFrame
 
 TTL_SECONDS = 120
 
-# Client JSON (strings)
+
 redis_client = redis.from_url(REDIS_URL, decode_responses=True)
 
-# Client BINARY (bytes) pour JPEG
+
 redis_bin_client = redis.from_url(REDIS_URL, decode_responses=False)
 
 
@@ -26,11 +26,12 @@ def _jpeg_key(camera_code: str) -> str:
     return f"camera:jpeg:{camera_code}"
 
 
+def _raw_jpeg_key(camera_code: str) -> str:
+    return f"camera:raw_jpeg:{camera_code}"
+
+
 def _model_to_dict(model: Any) -> Dict[str, Any]:
-    """
-    Pydantic v2 -> model_dump(mode="json") (datetime -> str ISO)
-    Pydantic v1 -> dict() (datetime reste datetime => on convertit)
-    """
+    
     if hasattr(model, "model_dump"):
         data = model.model_dump(mode="json")
     else:
@@ -45,7 +46,7 @@ def _model_to_dict(model: Any) -> Dict[str, Any]:
 
 def _parse_iso_datetime(ts: Any) -> datetime:
     if isinstance(ts, datetime):
-        # si naive => on considère UTC
+
         return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
     if not ts:
@@ -73,7 +74,7 @@ def _coerce_float(value: Any, default: float) -> float:
 
 
 def _build_camera_frame(data: Dict[str, Any]) -> Optional[CameraFrame]:
-    # normalise timestamp
+
     data["timestamp"] = _parse_iso_datetime(data.get("timestamp"))
     data["vehicle_count"] = int(data.get("vehicle_count") or 0)
     data["avg_speed_kmh"] = _coerce_float(data.get("avg_speed_kmh"), 0.0)
@@ -82,25 +83,21 @@ def _build_camera_frame(data: Dict[str, Any]) -> Optional[CameraFrame]:
         data["congestion_level"] = "N/A"
 
     try:
-        # Pydantic v2
+
         if hasattr(CameraFrame, "model_validate"):
             return CameraFrame.model_validate(data)
-        # Pydantic v1
+
         return CameraFrame(**data)
     except Exception as e:
         print(f"[REDIS] Error building CameraFrame: {e} | data={data}")
         return None
 
 
-# =========================
-# JPEG (annotated) storage
-# =========================
 def store_latest_annotated_jpeg(camera_code: str, jpeg_bytes: bytes, ttl_seconds: int = TTL_SECONDS) -> None:
     if not camera_code or not jpeg_bytes:
         return
     key = _jpeg_key(camera_code)
     try:
-        # set + TTL en 1 commande
         redis_bin_client.setex(key, ttl_seconds, jpeg_bytes)
     except Exception as e:
         print(f"[REDIS] Error storing annotated jpeg for {camera_code}: {e}")
@@ -117,9 +114,27 @@ def get_latest_annotated_jpeg(camera_code: str) -> Optional[bytes]:
         return None
 
 
-# =========================
-# Latest frame JSON storage
-# =========================
+def store_latest_raw_jpeg(camera_code: str, jpeg_bytes: bytes, ttl_seconds: int = TTL_SECONDS) -> None:
+    if not camera_code or not jpeg_bytes:
+        return
+    key = _raw_jpeg_key(camera_code)
+    try:
+        redis_bin_client.setex(key, ttl_seconds, jpeg_bytes)
+    except Exception as e:
+        print(f"[REDIS] Error storing raw jpeg for {camera_code}: {e}")
+
+
+def get_latest_raw_jpeg(camera_code: str) -> Optional[bytes]:
+    if not camera_code:
+        return None
+    key = _raw_jpeg_key(camera_code)
+    try:
+        return redis_bin_client.get(key)
+    except Exception as e:
+        print(f"[REDIS] Error reading raw jpeg for {camera_code}: {e}")
+        return None
+
+
 def store_latest_frame(frame: CameraFrame, ttl_seconds: int = TTL_SECONDS) -> None:
     if not frame or not getattr(frame, "camera_code", None):
         return
@@ -158,10 +173,7 @@ def get_latest_frame(camera_code: str) -> Optional[CameraFrame]:
     return _build_camera_frame(data)
 
 def get_latest_frames_bulk(camera_codes: list[str]) -> dict[str, CameraFrame]:
-    """
-    Lire plusieurs frames en 1 seule requête Redis (MGET).
-    Retourne dict {camera_code: CameraFrame}
-    """
+   
     if not camera_codes:
         return {}
 

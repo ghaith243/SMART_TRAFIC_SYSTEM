@@ -26,7 +26,6 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 @app.on_event("startup")
 def on_startup():
-    # utile en dev/local; en docker tu fais déjà python -m backend.init_db
     init_db()
 
 @app.get("/")
@@ -34,13 +33,12 @@ def read_root():
     return {"message": "Bienvenue dans le système de surveillance du trafic!"}
 
 
-# ---------- ROUTERS ---------- 
-app.include_router(routes_router.router)       # CRUD routes
-app.include_router(cameras_router.router)      # caméras + commandes
-app.include_router(video_router.router)        # /stream/{camera_code}
-app.include_router(auth_router.router)         # login / signup
-app.include_router(map_router.router)          # map + path
-app.include_router(users_router.router)        # users
+app.include_router(routes_router.router)       
+app.include_router(cameras_router.router)      
+app.include_router(video_router.router)        
+app.include_router(auth_router.router)        
+app.include_router(map_router.router)          
+app.include_router(users_router.router)        
 
 if __name__ == "__main__":
     import uvicorn

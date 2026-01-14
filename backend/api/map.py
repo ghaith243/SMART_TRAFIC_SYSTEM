@@ -203,7 +203,7 @@ def find_nearest_node(
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail="No road node found near the given point.",
+        detail="No road node found near the given point!",
     )
 
 

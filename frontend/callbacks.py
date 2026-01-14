@@ -626,88 +626,6 @@ def update_user_path_line(path_data):
     return [], [], [], [], dash.no_update, 0, dash.no_update, 0
 
 
-@callback(
-    Output("path-start-node", "options"),
-    Output("path-end-node", "options"),
-    Input("user-map-interval", "n_intervals"),
-)
-def load_path_nodes(_):
-    options = []
-    try:
-        resp = requests.get(f"{API_INTERNAL_URL}/map/nodes", timeout=3)
-        resp.raise_for_status()
-        nodes = resp.json()
-        options = [
-            {"label": f"{n.get('code')} - {n.get('name') or n.get('code')}", "value": n.get("id")}
-            for n in nodes
-        ]
-    except Exception:
-        options = []
-    return options, options
-
-
-@callback(
-    Output("user-path-store", "data", allow_duplicate=True),
-    Output("path-result", "children", allow_duplicate=True),
-    Input("path-find-btn", "n_clicks"),
-    State("path-start-node", "value"),
-    State("path-end-node", "value"),
-    prevent_initial_call=True,
-)
-def find_shortest_path(n_clicks, start_id, end_id):
-    if not n_clicks:
-        return dash.no_update, dash.no_update
-    if not start_id or not end_id:
-        return dash.no_update, "Please select both start and end nodes."
-    if start_id == end_id:
-        return dash.no_update, "Start and end nodes must be different."
-
-    try:
-        resp = requests.post(
-            f"{API_INTERNAL_URL}/map/path",
-            json={"start_node_id": start_id, "end_node_id": end_id, "use_congestion": False},
-            timeout=5,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    except Exception as e:
-        return dash.no_update, f"Path error: {e}"
-
-    try:
-        nodes_resp = requests.get(f"{API_INTERNAL_URL}/map/nodes", timeout=5)
-        nodes_resp.raise_for_status()
-        nodes = nodes_resp.json() or []
-    except Exception:
-        nodes = []
-
-    node_lookup = {n.get("id"): n for n in nodes}
-    start_node = node_lookup.get(start_id) or {}
-    end_node = node_lookup.get(end_id) or {}
-
-    start_lat = safe_float(start_node.get("latitude"))
-    start_lon = safe_float(start_node.get("longitude"))
-    end_lat = safe_float(end_node.get("latitude"))
-    end_lon = safe_float(end_node.get("longitude"))
-
-    if start_lat is not None and start_lon is not None:
-        data["start"] = {"lat": start_lat, "lon": start_lon, "label": str(start_id)}
-    if end_lat is not None and end_lon is not None:
-        data["end"] = {"lat": end_lat, "lon": end_lon, "label": str(end_id)}
-    data["start_node_id"] = start_id
-    data["end_node_id"] = end_id
-    data["path_positions"] = [
-        [p.get("latitude"), p.get("longitude")]
-        for p in (data.get("path") or [])
-        if p.get("latitude") is not None and p.get("longitude") is not None
-    ]
-
-    if not data.get("path"):
-        return data, data.get("message") or "No path found."
-
-    length_m = data.get("total_length_m", 0.0)
-    total_cost = data.get("total_cost", 0.0)
-    point_count = len(data.get("path_positions") or [])
-    return data, f"Distance: {length_m} m | Cost: {total_cost} | Points: {point_count}"
 
 
 def handle_logout(n_clicks_admin, n_clicks_user, pathname):
@@ -846,9 +764,6 @@ def request_geo_position(n_clicks):
     Output("user-location-search", "value"),
     Output("user-search-history-store", "data"),
     Output("user-path-store", "data", allow_duplicate=True),
-    Output("path-result", "children", allow_duplicate=True),
-    Output("path-start-node", "value"),
-    Output("path-end-node", "value"),
     Input("user-location-search-btn", "n_clicks"),
     Input("user-location-search", "n_submit"),
     Input("user-location-start", "n_submit"),
@@ -879,9 +794,6 @@ def search_location_on_map(
             dash.no_update,
             dash.no_update,
             dash.no_update,
-            dash.no_update,
-            dash.no_update,
-            dash.no_update,
         )
 
     if not query or not query.strip():
@@ -889,9 +801,6 @@ def search_location_on_map(
             dash.no_update,
             dash.no_update,
             "Type a location first.",
-            dash.no_update,
-            dash.no_update,
-            dash.no_update,
             dash.no_update,
             dash.no_update,
             dash.no_update,
@@ -904,9 +813,6 @@ def search_location_on_map(
                 dash.no_update,
                 dash.no_update,
                 "Location not found.",
-                dash.no_update,
-                dash.no_update,
-                dash.no_update,
                 dash.no_update,
                 dash.no_update,
                 dash.no_update,
@@ -934,9 +840,6 @@ def search_location_on_map(
                 query,
                 new_history,
                 dash.no_update,
-                dash.no_update,
-                dash.no_update,
-                dash.no_update,
             )
 
         start_query = (start_query or "").strip()
@@ -948,13 +851,10 @@ def search_location_on_map(
                 dash.no_update,
                 dash.no_update,
                 dash.no_update,
-                dash.no_update,
-                dash.no_update,
-                dash.no_update,
             )
 
         start_key = start_query.lower()
-        if start_key in ("votre position", "your position"):
+        if start_key in ("your location", "your position", "votre position"):
             geo_lat = safe_float((geo_store or {}).get("lat"))
             geo_lon = safe_float((geo_store or {}).get("lon"))
             if geo_lat is not None and geo_lon is not None:
@@ -971,9 +871,6 @@ def search_location_on_map(
                     dash.no_update,
                     dash.no_update,
                     dash.no_update,
-                    dash.no_update,
-                    dash.no_update,
-                    dash.no_update,
                 )
         else:
             start_result = geocode_location(start_query)
@@ -982,9 +879,6 @@ def search_location_on_map(
                     dash.no_update,
                     dash.no_update,
                     "Depart introuvable.",
-                    dash.no_update,
-                    dash.no_update,
-                    dash.no_update,
                     dash.no_update,
                     dash.no_update,
                     dash.no_update,
@@ -1028,9 +922,6 @@ def search_location_on_map(
                 query,
                 new_history,
                 base_path_data,
-                msg,
-                dash.no_update,
-                dash.no_update,
             )
 
         try:
@@ -1051,9 +942,6 @@ def search_location_on_map(
                 query,
                 new_history,
                 base_path_data,
-                msg,
-                start_node_id,
-                dash.no_update,
             )
 
         base_path_data["start_node_id"] = start_node_id
@@ -1068,9 +956,6 @@ def search_location_on_map(
                 query,
                 new_history,
                 base_path_data,
-                msg,
-                dash.no_update,
-                dash.no_update,
             )
 
         try:
@@ -1094,9 +979,6 @@ def search_location_on_map(
                 query,
                 new_history,
                 base_path_data,
-                msg,
-                start_node_id,
-                end_node_id,
             )
 
         if not data.get("path"):
@@ -1111,9 +993,6 @@ def search_location_on_map(
                 query,
                 new_history,
                 data,
-                data.get("message") or "No path found.",
-                start_node_id,
-                end_node_id,
             )
 
         data["start"] = {"lat": start_lat, "lon": start_lon, "label": start_query}
@@ -1137,9 +1016,6 @@ def search_location_on_map(
             query,
             new_history,
             data,
-            result_msg,
-            start_node_id,
-            end_node_id,
         )
 
     except Exception as e:
@@ -1147,9 +1023,6 @@ def search_location_on_map(
             dash.no_update,
             dash.no_update,
             f"Geocoding error: {e}",
-            dash.no_update,
-            dash.no_update,
-            dash.no_update,
             dash.no_update,
             dash.no_update,
             dash.no_update,
@@ -1177,8 +1050,8 @@ def render_search_history(history, directions_open):
                     html.Div(
                         className="user-map-history-text",
                         children=[
-                            html.Div("Votre position", className="user-map-history-title"),
-                            html.Div("Utiliser la localisation actuelle", className="user-map-history-subtitle"),
+                    html.Div("Your location", className="user-map-history-title"),
+                    html.Div("Use current location", className="user-map-history-subtitle"),
                         ],
                     ),
                 ],
@@ -1207,7 +1080,7 @@ def render_search_history(history, directions_open):
     if not items:
         return html.Div("No recent searches yet.", className="user-map-history-empty")
 
-    items.append(html.Div("Autres adresses recentes", className="user-map-history-footer"))
+    items.append(html.Div("Other recent addresses", className="user-map-history-footer"))
     return items
 
 
@@ -1249,7 +1122,7 @@ def set_start_from_history(_clicks, directions_open):
         return dash.no_update
 
     if trig.get("index") == "my-position":
-        return "Votre position"
+        return "Your location"
 
     return dash.no_update
 
@@ -1312,21 +1185,8 @@ def select_camera_from_map(_clicks, cameras_cache, selected_camera):
             {"display": "none"},
         )
 
-    name = (cam_obj or {}).get("name") or code
-    route_id = (cam_obj or {}).get("route_id") or "N/A"
-    is_active = (cam_obj or {}).get("is_active")
-    status = "Active" if is_active else "Inactive"
-    congestion = (cam_obj or {}).get("congestion_level")
-    vehicle_count = (cam_obj or {}).get("vehicle_count")
-
-    meta = f"Route: {route_id} | Status: {status}"
-    if congestion is not None:
-        meta += f" | Congestion: {congestion}"
-    if vehicle_count is not None:
-        meta += f" | Vehicles: {vehicle_count}"
-
-    stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream"
-    return {"camera_code": code}, f"{name} ({code})", stream_url, {"display": "block"}, meta, {"display": "block"}
+    stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream?t={int(time.time())}"
+    return {"camera_code": code}, "", stream_url, {"display": "block"}, "", {"display": "block"}
 
 
 # =========================
@@ -1705,156 +1565,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     return table_rows, pagination_children, new_page
 
 
-# =========================
-#   USERS TABLE
-# =========================
-@callback(
-    Output("users-table-body", "children"),
-    Output("users-pagination-wrapper", "children"),
-    Output("users-current-page", "data"),
-    Input("users-search", "value"),
-    Input({"type": "users-page-control", "index": ALL}, "n_clicks"),
-    Input("url", "pathname"),
-    State("users-current-page", "data"),
-)
-def update_users_table(search_value, page_clicks, pathname, current_page):
-    if pathname != "/admin/users":
-        return dash.no_update, dash.no_update, dash.no_update
-
-    try:
-        resp = requests.get(f"{API_INTERNAL_URL}/users/", timeout=3)
-        resp.raise_for_status()
-        users = resp.json() or []
-    except Exception as e:
-        error_row = html.Tr(
-            children=[
-                html.Td(
-                    f"Error loading users from backend: {e}",
-                    colSpan=6,
-                    style={"textAlign": "center", "color": "red"},
-                )
-            ]
-        )
-        return [error_row], [], current_page or 1
-
-    filtered = [u for u in users if (u.get("role") or "").lower() != "admin"]
-
-    if search_value:
-        s = search_value.lower()
-        filtered = [
-            u
-            for u in filtered
-            if s in str(u.get("id") or "").lower()
-            or s in (u.get("username") or "").lower()
-            or s in (u.get("email") or "").lower()
-        ]
-
-    total = len(filtered)
-    total_pages = max(1, math.ceil(total / PAGE_SIZE))
-
-    triggered = ctx.triggered_id
-    new_page = current_page or 1
-
-    if isinstance(triggered, dict) and triggered.get("type") == "users-page-control":
-        control = triggered.get("index")
-        if control == "prev":
-            new_page = max(1, new_page - 1)
-        elif control == "next":
-            new_page = min(total_pages, new_page + 1)
-        else:
-            try:
-                num = int(control)
-                if 1 <= num <= total_pages:
-                    new_page = num
-            except (TypeError, ValueError):
-                pass
-    elif triggered in ("users-search", "url"):
-        new_page = 1
-    else:
-        new_page = max(1, min(new_page, total_pages))
-
-    start = (new_page - 1) * PAGE_SIZE
-    end = start + PAGE_SIZE
-    page_users = filtered[start:end]
-
-    if not page_users:
-        table_rows = [
-            html.Tr(
-                children=[html.Td("No users found", colSpan=6, style={"textAlign": "center"})]
-            )
-        ]
-    else:
-        table_rows = []
-        for u in page_users:
-            is_active = u.get("is_active")
-            active_label = "Yes" if is_active is True else "No" if is_active is False else ""
-            table_rows.append(
-                html.Tr(
-                    children=[
-                        html.Td(u.get("id") or ""),
-                        html.Td(u.get("username") or ""),
-                        html.Td(u.get("email") or ""),
-                        html.Td(u.get("role") or ""),
-                        html.Td(active_label),
-                        html.Td(u.get("created_at") or ""),
-                    ]
-                )
-            )
-
-    if total <= PAGE_SIZE:
-        pagination_children = []
-    else:
-        pages_to_show = compute_pages_to_show(total_pages, new_page)
-        pagination_children = html.Nav(
-            children=[
-                html.Ul(
-                    className="pagination",
-                    children=[
-                        html.Li(
-                            className="page-item disabled" if new_page == 1 else "page-item",
-                            children=html.Button(
-                                "Previous",
-                                className="page-link",
-                                id={"type": "users-page-control", "index": "prev"},
-                            ),
-                        ),
-                        *[
-                            html.Li(
-                                className=(
-                                    "page-item disabled"
-                                    if p == "..."
-                                    else "page-item active"
-                                    if p == new_page
-                                    else "page-item"
-                                ),
-                                children=(
-                                    html.Span("...", className="page-link")
-                                    if p == "..."
-                                    else html.Button(
-                                        str(p),
-                                        className="page-link",
-                                        id={"type": "users-page-control", "index": p},
-                                    )
-                                ),
-                            )
-                            for p in pages_to_show
-                        ],
-                        html.Li(
-                            className="page-item disabled"
-                            if new_page == total_pages
-                            else "page-item",
-                            children=html.Button(
-                                "Next",
-                                className="page-link",
-                                id={"type": "users-page-control", "index": "next"},
-                            ),
-                        ),
-                    ],
-                )
-            ]
-        )
-
-    return table_rows, pagination_children, new_page
 
 
 # =========================

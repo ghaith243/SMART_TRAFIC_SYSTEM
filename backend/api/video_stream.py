@@ -1,5 +1,3 @@
-# backend/api/video_stream.py
-
 import os
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
@@ -13,9 +11,7 @@ router = APIRouter(
 
 
 def iter_video_file(path: str):
-    """
-    Générateur qui lit le fichier vidéo en boucle pour simuler un flux continu.
-    """
+   
     def _gen():
         while True:
             with open(path, "rb") as f:
@@ -28,16 +24,11 @@ def iter_video_file(path: str):
 
 @router.get("/stream/{camera_code}")
 def stream_camera(camera_code: str):
-    """
-    Flux vidéo 'live-like' pour une caméra.
-    - On récupère en Redis le dernier frame (CameraFrame)
-    - On en déduit le nom du fichier vidéo
-    - On renvoie un StreamingResponse sur ce fichier
-    """
+  
     frame = get_latest_frame(camera_code)
 
     if frame is None:
-        # si aucune info en Redis → fallback
+
         filename = "default_traffic.mp4"
     else:
         filename = frame.video_filename

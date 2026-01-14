@@ -3,10 +3,6 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
 
-# -------------------------
-# ROUTES
-# -------------------------
-
 class RouteBase(BaseModel):
     name: str
     length_km: Optional[float] = None
@@ -16,7 +12,7 @@ class RouteBase(BaseModel):
 
 
 class RouteCreate(RouteBase):
-    id: str  # ex: "R1", "R2", ...
+    id: str 
 
 
 class RouteUpdate(BaseModel):

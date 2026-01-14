@@ -1,4 +1,3 @@
-# backend/analysis/metrics_builder.py
 from datetime import datetime
 from typing import List, Tuple, Optional
 
@@ -14,11 +13,7 @@ def compute_congestion_level(
     w_count: float = 0.55,
     w_occ: float = 0.45,
 ) -> Tuple[str, float]:
-    """
-    congestion = combinaison count + densité (occupation bbox).
-    occupancy_ratio: 0..1
-    max_count/max_occ permettent d'ajuster par caméra/route plus tard.
-    """
+    
     count_score = min(vehicle_count / max_count, 1.0) if max_count > 0 else 0.0
     occ_score = min(occupancy_ratio / max_occ, 1.0) if max_occ > 0 else 0.0
 
@@ -48,10 +43,7 @@ def build_metric_and_detections(
     store_detections: bool = True,
     max_detections_to_store: int = 50,
 ) -> Tuple[TrafficMetric, List[VehicleDetection]]:
-    """
-    store_detections: permet de ne pas stocker les bbox en DB (pour limiter la taille)
-    max_detections_to_store: coupe les bbox si trop nombreuses
-    """
+    
     vehicle_count = len(detections)
     count_for_cong = vehicle_count_for_congestion if vehicle_count_for_congestion is not None else vehicle_count
 
@@ -74,7 +66,6 @@ def build_metric_and_detections(
 
     vd_list: List[VehicleDetection] = []
     if store_detections and detections:
-        # tri par confiance, puis coupe
         detections_sorted = sorted(detections, key=lambda d: float(d.get("confidence", 0.0)), reverse=True)
         for det in detections_sorted[:max_detections_to_store]:
             x1, y1, x2, y2 = det["bbox"]

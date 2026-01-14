@@ -15,8 +15,7 @@ server = app.server
 
 app.layout = build_layout(app)
 
-# Register callbacks after app is created.
-import callbacks  # noqa: E402
+import callbacks 
 
 
 if __name__ == "__main__":

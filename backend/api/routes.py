@@ -26,19 +26,19 @@ def get_route(route_id: str, db: Session = Depends(get_db)):
     if not route:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Route {route_id} non trouvée",
+            detail=f"Route {route_id} not found!",
         )
     return route
 
 
 @router.post("/", response_model=schemas.RouteRead, status_code=status.HTTP_201_CREATED)
 def create_route(route_in: schemas.RouteCreate, db: Session = Depends(get_db)):
-    # Vérifier si l'ID existe déjà
+
     existing = db.query(models.Route).filter(models.Route.id == route_in.id).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Une route avec l'id {route_in.id} existe déjà.",
+            detail=f"A route with the ID {route_in.id} already exists!",
         )
 
     route = models.Route(
@@ -61,10 +61,9 @@ def update_route(route_id: str, route_update: schemas.RouteUpdate, db: Session =
     if not route:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Route {route_id} non trouvée",
+            detail=f"Route {route_id} not found!",
         )
 
-    # Appliquer uniquement les champs fournis
     update_data = route_update.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(route, key, value)
@@ -80,11 +79,10 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
     if not route:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Route {route_id} non trouvée",
+            detail=f"Route {route_id} not found!",
         )
 
     try:
-        # Désactiver les caméras liées (évite que le worker continue d'écrire)
         camera_ids = [
             cid
             for (cid,) in (
@@ -92,7 +90,6 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
             )
         ]
 
-        # Désactiver d'abord + commit pour réduire les races avec le worker
         if camera_ids:
             (
                 db.query(models.Camera)
@@ -107,8 +104,6 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
             )
         db.commit()
 
-        # Supprimer d'abord les données dépendantes
-        # VehicleDetection dépend de TrafficMetric via FK composite (route_id + timestamp)
         db.query(models.VehicleDetection).filter(models.VehicleDetection.route_id == route_id).delete(
             synchronize_session=False
         )
@@ -129,7 +124,6 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
             synchronize_session=False
         )
 
-        # Supprimer les caméras liées
         if camera_ids:
             db.query(models.Camera).filter(models.Camera.id.in_(camera_ids)).delete(
                 synchronize_session=False
@@ -139,16 +133,15 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
                 synchronize_session=False
             )
 
-        # Supprimer la route
         db.delete(route)
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Route cannot be deleted because it is referenced by other records",
+            detail="Route cannot be deleted because it is referenced by other records!",
         )
     except SQLAlchemyError:
         db.rollback()
-        raise HTTPException(status_code=500, detail="Database error while deleting route")
+        raise HTTPException(status_code=500, detail="Database error while deleting route!")
     return None

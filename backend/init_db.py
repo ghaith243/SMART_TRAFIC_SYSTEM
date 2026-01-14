@@ -1,12 +1,10 @@
-# backend/init_db.py
 from sqlalchemy import text
 from .database import Base, engine
-from . import models  # noqa: F401 (force import models)
+from . import models  
 
 def main():
     Base.metadata.create_all(bind=engine)
 
-    # Timescale: extension + hypertable
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS timescaledb;"))
         conn.execute(text("""
