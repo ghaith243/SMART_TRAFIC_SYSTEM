@@ -107,6 +107,40 @@ body {
   display: flex;
   align-items: center;
 }
+
+.top-navbar__profile-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  min-width: 180px;
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 14px 28px rgba(15, 23, 42, 0.18);
+  padding: 12px;
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 1200;
+}
+
+.top-navbar__profile-menu.open {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.top-navbar__logout {
+  width: 100%;
+  border: none;
+  padding: 10px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+  background: #55aee1;
+  color: #fff;
+  font-weight: 600;
+}
 /* ---------- LAYOUT APP SHELL / CONTENT ---------- */
 .app-root {
   min-height: 100vh;

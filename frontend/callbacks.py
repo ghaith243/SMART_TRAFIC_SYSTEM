@@ -83,6 +83,17 @@ def toggle_user_profile_menu(n_clicks):
     return "user-profile-menu open" if n_clicks % 2 == 1 else "user-profile-menu"
 
 
+@callback(
+    Output("admin-profile-menu", "className"),
+    Input("admin-profile-btn", "n_clicks"),
+    prevent_initial_call=True,
+)
+def toggle_admin_profile_menu(n_clicks):
+    if not n_clicks:
+        return dash.no_update
+    return "top-navbar__profile-menu open" if n_clicks % 2 == 1 else "top-navbar__profile-menu"
+
+
 clientside_callback(
     """
     function(pathname, containerStyle) {
@@ -306,7 +317,7 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
     Output("auth-username", "data", allow_duplicate=True),
     Output("auth-role", "data", allow_duplicate=True),
     Output("url", "pathname", allow_duplicate=True),
-    Input("logout-btn", "n_clicks"),
+    Input("logout-btn-admin", "n_clicks"),
     Input("logout-btn-user", "n_clicks"),
     State("url", "pathname"),
     prevent_initial_call=True,
@@ -1374,6 +1385,24 @@ def use_chatbot_suggestion(_clicks):
     if not trig or not isinstance(trig, dict):
         return dash.no_update
     return trig.get("index") or dash.no_update
+
+
+@callback(
+    Output("user-chat-shell", "className"),
+    Output("chatbot-open", "data"),
+    Input("chatbot-toggle-btn", "n_clicks"),
+    Input("chatbot-close-btn", "n_clicks"),
+    State("chatbot-open", "data"),
+    prevent_initial_call=True,
+)
+def toggle_chat_shell(open_clicks, close_clicks, is_open):
+    trig = ctx.triggered_id
+    if trig == "chatbot-close-btn":
+        return "user-chat-shell closed", False
+
+    new_state = not bool(is_open)
+    cls = "user-chat-shell open" if new_state else "user-chat-shell closed"
+    return cls, new_state
 
 
 @callback(

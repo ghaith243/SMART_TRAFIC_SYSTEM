@@ -200,6 +200,7 @@ def _find_camera_match(
                 cam.name or "",
                 cam.camera_code or "",
                 (route.name if route else "") or "",
+                (route.description if route else "") or "",
                 (route.id if route else "") or "",
             ]
         )
@@ -264,6 +265,12 @@ def _find_route_hits(normalized: str, routes: List[models.Route]) -> List[Tuple[
                 idx = normalized.find(name)
                 if idx >= 0:
                     hits.append((idx, len(name), route))
+        if route.description:
+            desc = _normalize_text(route.description)
+            if desc and len(desc) >= 3:
+                idx = normalized.find(desc)
+                if idx >= 0:
+                    hits.append((idx, len(desc), route))
     hits.sort(key=lambda item: (item[0], -item[1]))
     result: List[Tuple[int, int, models.Route]] = []
     seen = set()
@@ -273,6 +280,36 @@ def _find_route_hits(normalized: str, routes: List[models.Route]) -> List[Tuple[
         seen.add(route.id)
         result.append((idx, length, route))
     return result
+
+
+def _best_camera_for_route(
+    cameras: List[models.Camera],
+    route_id: Optional[str],
+) -> Tuple[Optional[models.Camera], Optional[object], Optional[str]]:
+    if not route_id:
+        return None, None, None
+
+    best_cam = None
+    best_frame = None
+    best_level = None
+    best_score = -1
+    for cam in cameras:
+        if cam.route_id != route_id:
+            continue
+        frame = get_latest_frame(cam.camera_code)
+        if not frame:
+            continue
+        level = (frame.congestion_level or "").lower()
+        if not level or level == "n/a":
+            continue
+        score = _SEVERITY_ORDER.get(level, -1)
+        if score > best_score:
+            best_score = score
+            best_cam = cam
+            best_frame = frame
+            best_level = level
+
+    return best_cam, best_frame, best_level
 
 
 def _default_suggestions() -> List[str]:
@@ -298,7 +335,7 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     wants_path = bool(re.search(r"\b(de|aller|trajet|chemin|vers)\b", normalized))
     wants_congestion = any(
         token in normalized
-        for token in ["embouteillage", "bouchon", "trafic", "congestion", "circulation"]
+        for token in ["embouteillage", "bouchon", "trafic", "congestion", "circulation", "embouteill"]
     )
     mentions_rue = any(token in normalized for token in ["rue", "avenue", "boulevard", "bd"])
     mentions_route = any(token in normalized for token in ["route", "autoroute", "road"])
@@ -436,6 +473,9 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             prediction = _get_prediction(db, route.id, horizon)
             if prediction and prediction.predicted_congestion_level:
                 level = prediction.predicted_congestion_level.lower()
+        best_cam, best_frame, camera_level = _best_camera_for_route(cameras, route.id)
+        if not level and camera_level:
+            level = camera_level
         if not level:
             level = _level_from_metric(_get_latest_metric(db, route.id))
 
@@ -455,6 +495,14 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             is_congested=is_congested,
             congestion_level=level,
             route_ids=[route.id],
+            camera_code=best_cam.camera_code if best_cam else None,
+            camera_name=best_cam.name if best_cam else None,
+            camera_route_id=best_cam.route_id if best_cam else None,
+            camera_is_active=best_cam.is_active if best_cam else None,
+            camera_congestion_level=camera_level if best_cam else None,
+            camera_vehicle_count=getattr(best_frame, "vehicle_count", None) if best_frame else None,
+            camera_lat=best_cam.location_lat if best_cam else None,
+            camera_lon=best_cam.location_lon if best_cam else None,
             suggestions=_default_suggestions(),
         )
 
@@ -518,6 +566,9 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             prediction = _get_prediction(db, route.id, horizon)
             if prediction and prediction.predicted_congestion_level:
                 level = prediction.predicted_congestion_level.lower()
+        best_cam, best_frame, camera_level = _best_camera_for_route(cameras, route.id)
+        if not level and camera_level:
+            level = camera_level
         if not level:
             level = _level_from_metric(_get_latest_metric(db, route.id))
 
@@ -537,6 +588,14 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             is_congested=is_congested,
             congestion_level=level,
             route_ids=[route.id],
+            camera_code=best_cam.camera_code if best_cam else None,
+            camera_name=best_cam.name if best_cam else None,
+            camera_route_id=best_cam.route_id if best_cam else None,
+            camera_is_active=best_cam.is_active if best_cam else None,
+            camera_congestion_level=camera_level if best_cam else None,
+            camera_vehicle_count=getattr(best_frame, "vehicle_count", None) if best_frame else None,
+            camera_lat=best_cam.location_lat if best_cam else None,
+            camera_lon=best_cam.location_lon if best_cam else None,
             suggestions=_default_suggestions(),
         )
 
