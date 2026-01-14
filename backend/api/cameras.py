@@ -4,6 +4,7 @@ import base64
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import tuple_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -60,6 +61,12 @@ def raw_stream(camera_code: str):
         raw_mjpeg_generator(camera_code),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
+
+
+@router.get("/{camera_code}/latest-jpeg")
+def latest_jpeg(camera_code: str):
+    jpg = get_latest_annotated_jpeg(camera_code) or BLANK_JPG
+    return Response(content=jpg, media_type="image/jpeg")
 
 
 @router.get("/", response_model=List[CameraResponse])

@@ -1,4 +1,3 @@
-# check_redis.py
 import json
 from datetime import datetime, timezone
 
@@ -6,22 +5,22 @@ import redis
 from backend.config.settings import REDIS_URL
 from backend.schemas.camera_schemas import CameraFrame
 
-print(">>> check_redis.py starting")
+print("check_redis.py starting")
 print("REDIS_URL =", REDIS_URL)
 
 try:
     r = redis.from_url(REDIS_URL, decode_responses=True)
     print("PING ->", r.ping())
 except Exception as e:
-    print("❌ Erreur de connexion à Redis:", repr(e))
+    print("Redis connection error:", repr(e))
     raise SystemExit(1)
 
 pattern = "camera:frame:*"
 keys = list(r.scan_iter(match=pattern, count=100))
-print(f"Clés qui matchent '{pattern}':", keys)
+print(f"Matching keys '{pattern}':", keys)
 
 for k in keys:
-    print("\n=== Contenu brut de", k, "===")
+    print("\n=== Raw content of", k, "===")
     raw = r.get(k)
     print(raw)
 
@@ -36,8 +35,8 @@ for k in keys:
             data["timestamp"] = dt
 
         frame = CameraFrame(**data)
-        print("→ CameraFrame parsé:", frame)
+        print("Parsed CameraFrame:", frame)
     except Exception as e:
-        print("❌ Erreur en parsant CameraFrame:", repr(e))
+        print("Parsed CameraFrame:", repr(e))
 
-print(">>> check_redis.py done")
+print("check_redis.py done")

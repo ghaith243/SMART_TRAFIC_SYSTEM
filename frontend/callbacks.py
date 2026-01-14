@@ -18,9 +18,7 @@ from config import (
 )
 
 
-# =========================
-#   UI: SIDEBARS / NAV
-# =========================
+# SIDEBARS / NAV
 @callback(
     Output("side-nav", "className"),
     Output("sidebar-toggle-icon", "src"),
@@ -169,9 +167,7 @@ def splash_redirect(n_intervals, disabled, target):
     return target
 
 
-# =========================
-#   ROUTING (VISIBILITY)
-# =========================
+#   ROUTING 
 @callback(
     Output("admin-container", "style"),
     Output("page-login", "style"),
@@ -185,27 +181,21 @@ def route_visibility(pathname, token, role):
     hide = {"display": "none"}
     show = {"display": "block"}
 
-    # If logged in -> show correct container regardless of URL
     if token:
         if role == "admin":
             return show, hide, hide, hide
         return hide, hide, hide, show
 
-    # Not logged in -> show splash for root/admin
     if pathname in ("/", "/admin"):
         return hide, hide, hide, hide
 
-    # Not logged in -> show signup only on signup URLs
     if pathname in ("/signup", "/admin/signup"):
         return hide, hide, show, hide
 
-    # Otherwise -> login page (covers /login and /admin/login and anything else)
     return hide, show, hide, hide
 
 
-# =========================
 #   AUTH
-# =========================
 @callback(
     Output("auth-token", "data", allow_duplicate=True),
     Output("auth-username", "data", allow_duplicate=True),
@@ -244,7 +234,6 @@ def handle_login(n_clicks, email, password, pathname):
         token = data["token"]["access_token"]
         role = data["token"].get("role") or data["user"].get("role")
 
-        # IMPORTANT: admin must use /admin/login
         if (pathname or "") == "/admin/login" and role != "admin":
             return dash.no_update, dash.no_update, dash.no_update, "This account is not an admin.", dash.no_update
 
@@ -304,7 +293,6 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
             )
             return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
 
-        # After signup -> go to the right login page
         target_login = "/admin/login" if inferred_role == "admin" else "/login"
         return None, None, None, "", target_login
 
@@ -338,9 +326,7 @@ def update_user_welcome(username):
     return ""
 
 
-# =========================================================
 # USER MAP (Leaflet)
-# =========================================================
 DEFAULT_MAP_CENTER = (36.8090, 10.1590)
 
 CAMERA_SVG = (
@@ -388,7 +374,6 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
         except Exception:
             edges = []
 
-    # -------- edges (lines) --------
     edge_polylines = []
     edge_positions = []
     if show_edges:
@@ -410,7 +395,6 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
                 )
             )
 
-    # -------- cameras (markers) --------
     cam_lats, cam_lons = [], []
     camera_markers = []
     camera_icon = {
@@ -438,7 +422,6 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
             )
         )
 
-    # -------- path overlay --------
     path_positions = []
     start_marker = None
     end_marker = None
@@ -509,7 +492,6 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
             end_lat, end_lon = path_positions[-1]
 
 
-    # -------- center / zoom --------
     zoom = float(zoom_store or 12)
 
     if isinstance(center_store, dict) and center_store.get("lat") is not None and center_store.get("lon") is not None:
@@ -643,14 +625,11 @@ def handle_logout(n_clicks_admin, n_clicks_user, pathname):
     if not n_clicks_admin and not n_clicks_user:
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-    # if we are in admin area -> go to admin login, else user login
     target = "/admin/login" if (pathname or "").startswith("/admin") else "/login"
     return None, None, None, target
 
 
-# =========================
-#   AUTH FORM UX
-# =========================
+#   AUTH FORM 
 def is_valid_email(value: str) -> bool:
     if not value:
         return False
@@ -734,9 +713,7 @@ def hide_confirm_message(n_intervals, current_msg):
     return dash.no_update, True
 
 
-# =========================================================
 # USER MAP SEARCH + DIRECTIONS
-# =========================================================
 
 @callback(
     Output("user-map-center", "data", allow_duplicate=True),
@@ -811,7 +788,7 @@ def search_location_on_map(
         return (
             dash.no_update,
             dash.no_update,
-            "Type a location first.",
+            "Type a location first!",
             dash.no_update,
             dash.no_update,
             dash.no_update,
@@ -1044,6 +1021,109 @@ def search_location_on_map(
 
 
 @callback(
+    Output("user-location-start", "value", allow_duplicate=True),
+    Output("user-location-search", "value", allow_duplicate=True),
+    Output("user-path-store", "data", allow_duplicate=True),
+    Output("user-map-center", "data", allow_duplicate=True),
+    Output("user-map-zoom", "data", allow_duplicate=True),
+    Output("user-location-search-error", "children", allow_duplicate=True),
+    Input("user-location-swap-btn", "n_clicks"),
+    State("user-location-start", "value"),
+    State("user-location-search", "value"),
+    State("user-directions-open", "data"),
+    State("user-path-store", "data"),
+    prevent_initial_call=True,
+)
+def swap_user_locations(n_clicks, start_value, dest_value, directions_open, path_data):
+    if not n_clicks or not directions_open:
+        return (
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+        )
+
+    new_start = dest_value or ""
+    new_dest = start_value or ""
+
+    new_path = None
+    if isinstance(path_data, dict):
+        start = dict(path_data.get("start") or {})
+        end = dict(path_data.get("end") or {})
+        start_node_id = path_data.get("start_node_id")
+        end_node_id = path_data.get("end_node_id")
+
+        new_path = dict(path_data)
+        new_path["start"] = end
+        new_path["end"] = start
+        new_path["start_node_id"] = end_node_id
+        new_path["end_node_id"] = start_node_id
+
+        positions = list(reversed(new_path.get("path_positions") or []))
+        if positions:
+            new_path["path_positions"] = positions
+        path_points = list(reversed(new_path.get("path") or []))
+        if path_points:
+            new_path["path"] = path_points
+
+    center = dash.no_update
+    zoom = dash.no_update
+    if new_path:
+        start = new_path.get("start") or {}
+        end = new_path.get("end") or {}
+        start_lat = safe_float(start.get("lat"))
+        start_lon = safe_float(start.get("lon"))
+        end_lat = safe_float(end.get("lat"))
+        end_lon = safe_float(end.get("lon"))
+
+        if (
+            start_lat is None
+            or start_lon is None
+            or end_lat is None
+            or end_lon is None
+        ):
+            positions = new_path.get("path_positions") or []
+            if positions:
+                first = positions[0]
+                last = positions[-1]
+                if isinstance(first, (list, tuple)) and len(first) == 2:
+                    start_lat = safe_float(first[0])
+                    start_lon = safe_float(first[1])
+                if isinstance(last, (list, tuple)) and len(last) == 2:
+                    end_lat = safe_float(last[0])
+                    end_lon = safe_float(last[1])
+
+        if (
+            start_lat is not None
+            and start_lon is not None
+            and end_lat is not None
+            and end_lon is not None
+        ):
+            center = {
+                "lat": (start_lat + end_lat) / 2.0,
+                "lon": (start_lon + end_lon) / 2.0,
+            }
+            dist_m = haversine_m(start_lat, start_lon, end_lat, end_lon)
+            if dist_m <= 1000:
+                zoom = 16
+            elif dist_m <= 3000:
+                zoom = 15
+            else:
+                zoom = 14
+
+    return (
+        new_start,
+        new_dest,
+        new_path if new_path is not None else dash.no_update,
+        center,
+        zoom,
+        "",
+    )
+
+
+@callback(
     Output("user-search-history-list", "children"),
     Input("user-search-history-store", "data"),
     Input("user-directions-open", "data"),
@@ -1098,9 +1178,8 @@ def render_search_history(history, directions_open):
     return items
 
 
-# =========================================================
-# CHATBOT (USER MAP)
-# =========================================================
+# CHATBOT 
+
 def _build_chatbot_suggestions(items):
     buttons = []
     for item in items or []:
@@ -1352,6 +1431,28 @@ def toggle_user_map_fullscreen(n_clicks, is_full):
 
 
 @callback(
+    Output("user-map-legend", "className"),
+    Input("user-camera-card", "style"),
+    Input("user-path-store", "data"),
+)
+def adjust_legend_position(card_style, path_data):
+    has_path = False
+    if path_data:
+        positions = path_data.get("path_positions") or []
+        if len(positions) >= 2:
+            has_path = True
+        elif len(path_data.get("path") or []) >= 2:
+            has_path = True
+
+    if not has_path:
+        return "user-map-legend hidden"
+
+    display = (card_style or {}).get("display")
+    if display and display != "none":
+        return "user-map-legend with-camera"
+    return "user-map-legend"
+
+@callback(
     Output("selected-camera", "data", allow_duplicate=True),
     Output("selected-camera-title", "children"),
     Output("selected-camera-stream", "src"),
@@ -1359,30 +1460,23 @@ def toggle_user_map_fullscreen(n_clicks, is_full):
     Output("selected-camera-meta", "children"),
     Output("user-camera-card", "style"),
     Input({"type": "user-camera-marker", "index": ALL}, "n_clicks"),
-    Input("chatbot-response-store", "data"),
     State("cameras-cache", "data"),
     State("selected-camera", "data"),
     prevent_initial_call=True,
 )
-def select_camera_from_map(_clicks, chat_data, cameras_cache, selected_camera):
+def select_camera_from_map(_clicks, cameras_cache, selected_camera):
     trig = ctx.triggered_id
-    if trig == "chatbot-response-store":
-        code = (chat_data or {}).get("camera_code") or ""
-        force_select = True
-        if not code:
-            return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
-    elif isinstance(trig, dict) and trig.get("type") == "user-camera-marker":
-        triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
-        if not triggered_value:
-            return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
-        code = trig.get("index") or ""
-        force_select = False
-    else:
+    triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
+    if not trig or not isinstance(trig, dict):
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    if not triggered_value:
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
+    code = trig.get("index") or ""
     if not code:
-        return dash.no_update, "Select a camera", "", {"display": "none"}, "No camera code.", {"display": "none"}
+        return dash.no_update, "", "", {"display": "none"}, "", {"display": "none"}
 
+    # find full cam object from cache (optional)
     cam_obj = None
     for c in (cameras_cache or []):
         c_code = c.get("camera_code") or c.get("code")
@@ -1390,52 +1484,33 @@ def select_camera_from_map(_clicks, chat_data, cameras_cache, selected_camera):
             cam_obj = c
             break
 
-    if not cam_obj and trig == "chatbot-response-store":
-        cam_obj = {
-            "camera_code": code,
-            "name": (chat_data or {}).get("camera_name"),
-            "route_id": (chat_data or {}).get("camera_route_id"),
-            "is_active": (chat_data or {}).get("camera_is_active"),
-            "congestion_level": (chat_data or {}).get("camera_congestion_level"),
-            "vehicle_count": (chat_data or {}).get("camera_vehicle_count"),
-        }
-
     current_code = (selected_camera or {}).get("camera_code")
-    if not force_select and current_code == code:
-        return (
-            None,
-            "Select a camera",
-            "",
-            {"display": "none"},
-            "Click on a camera marker to view the detection stream.",
-            {"display": "none"},
-        )
+    if current_code == code:
+        return None, "", "", {"display": "none"}, "", {"display": "none"}
 
-    name = (cam_obj or {}).get("name") or code
-    route_id = (cam_obj or {}).get("route_id") or "N/A"
-    is_active = (cam_obj or {}).get("is_active")
-    if is_active is True:
-        status = "Active"
-    elif is_active is False:
-        status = "Inactive"
-    else:
-        status = "Unknown"
     congestion = (cam_obj or {}).get("congestion_level")
-    vehicle_count = (cam_obj or {}).get("vehicle_count")
-
-    meta = f"Route: {route_id} | Status: {status}"
-    if congestion is not None:
-        meta += f" | Congestion: {congestion}"
-    if vehicle_count is not None:
-        meta += f" | Vehicles: {vehicle_count}"
+    meta = f"Congestion: {congestion or 'N/A'}"
 
     stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream"
-    return {"camera_code": code}, f"{name} ({code})", stream_url, {"display": "block"}, meta, {"display": "block"}
+    return {"camera_code": code}, "", stream_url, {"display": "block"}, meta, {"display": "block"}
 
 
-# =========================
-#   HELPERS
-# =========================
+@callback(
+    Output("selected-camera-stream", "src", allow_duplicate=True),
+    Input("user-camera-interval", "n_intervals"),
+    State("selected-camera", "data"),
+    prevent_initial_call=True,
+)
+def refresh_user_camera_stream(n_intervals, selected_camera):
+    if not selected_camera:
+        return dash.no_update
+    code = (selected_camera or {}).get("camera_code")
+    if not code:
+        return dash.no_update
+    return f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream?t={int(time.time() * 1000)}"
+
+
+
 def compute_pages_to_show(total, current):
     if total <= 5:
         return list(range(1, total + 1))
@@ -1637,9 +1712,8 @@ def build_camera_tile(cam, route_lookup):
     )
 
 
-# =========================
-#   ROUTES TABLE + PAGINATION
-# =========================
+#   ROUTES TABLE 
+
 @callback(
     Output("routes-table-body", "children"),
     Output("routes-pagination-wrapper", "children"),
@@ -1709,7 +1783,7 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     if not page_routes:
         table_rows = [
             html.Tr(
-                children=[html.Td("No routes found", colSpan=7, style={"textAlign": "center"})]
+                children=[html.Td("No routes found", colSpan=6, style={"textAlign": "center"})]
             )
         ]
     else:
@@ -1722,7 +1796,6 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                         html.Td(r["name"]),
                         html.Td(r.get("length_km") or ""),
                         html.Td(r.get("lanes") or ""),
-                        html.Td(r.get("priority") or ""),
                         html.Td(r.get("description") or ""),
                         html.Td(
                             html.Div(
@@ -1811,21 +1884,26 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
 
 
 
-# =========================
+
 #   CAMERAS GRID
-# =========================
+
 @callback(
     Output("cameras-tiles", "children"),
+    Output("cameras-pagination-wrapper", "children"),
+    Output("cameras-current-page", "data"),
     Input("cameras-interval", "n_intervals"),
     Input("cameras-action-done", "children"),
+    Input({"type": "cameras-page-control", "index": ALL}, "n_clicks"),
+    Input("cameras-search", "value"),
+    State("cameras-current-page", "data"),
 )
-def update_camera_tiles(n_intervals, action_done):
+def update_camera_tiles(n_intervals, action_done, page_clicks, search_value, current_page):
     try:
         resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=3)
         resp.raise_for_status()
         cameras = resp.json()
     except Exception as e:
-        return [
+        error_tiles = [
             html.Div(
                 className="camera-tile",
                 children=[
@@ -1841,6 +1919,7 @@ def update_camera_tiles(n_intervals, action_done):
                 ],
             )
         ]
+        return error_tiles, [], current_page or 1
 
     route_lookup = {}
     try:
@@ -1850,30 +1929,136 @@ def update_camera_tiles(n_intervals, action_done):
     except Exception:
         route_lookup = {}
 
-    tiles = [build_camera_tile(cam, route_lookup) for cam in cameras]
-    if not tiles:
-        return [
+    if search_value:
+        term = search_value.lower()
+        cameras = [
+            cam
+            for cam in cameras
+            if term in (cam.get("camera_code") or "").lower()
+            or term in (cam.get("name") or "").lower()
+            or term in (cam.get("route_id") or "").lower()
+            or term in (cam.get("source_url") or "").lower()
+        ]
+
+    page_size = 6
+    total = len(cameras)
+    total_pages = max(1, math.ceil(total / page_size))
+
+    triggered = ctx.triggered_id
+    new_page = current_page or 1
+
+    if isinstance(triggered, dict) and triggered.get("type") == "cameras-page-control":
+        control = triggered.get("index")
+        if control == "prev":
+            new_page = max(1, new_page - 1)
+        elif control == "next":
+            new_page = min(total_pages, new_page + 1)
+        else:
+            try:
+                num = int(control)
+                if 1 <= num <= total_pages:
+                    new_page = num
+            except (TypeError, ValueError):
+                pass
+    elif triggered == "cameras-search":
+        new_page = 1
+    else:
+        new_page = max(1, min(new_page, total_pages))
+
+    start = (new_page - 1) * page_size
+    end = start + page_size
+    page_cameras = cameras[start:end]
+
+    tiles = [build_camera_tile(cam, route_lookup) for cam in page_cameras]
+    if new_page == total_pages:
+        tiles.append(
             html.Div(
-                className="camera-tile",
+                className="camera-tile add-tile",
                 children=[
-                    html.Div(
-                        className="camera-media",
-                        children=[
-                            html.Div(
-                                "No cameras found.",
-                                style={"color": "white", "padding": "1rem", "textAlign": "center"},
-                            )
-                        ],
-                    )
+                    html.Button(
+                        "+",
+                        id="open-add-camera-modal-btn",
+                        className="add-circle-btn",
+                        type="button",
+                    ),
+                    html.Div("Add camera", className="add-tile-label"),
+                ],
+            )
+        )
+    if not tiles:
+        tiles = [
+            html.Div(
+                className="camera-tile add-tile",
+                children=[
+                    html.Button(
+                        "+",
+                        id="open-add-camera-modal-btn",
+                        className="add-circle-btn",
+                        type="button",
+                    ),
+                    html.Div("Add camera", className="add-tile-label"),
                 ],
             )
         ]
-    return tiles
+        return tiles, [], new_page
+
+    if total <= page_size:
+        pagination_children = []
+    else:
+        pages_to_show = compute_pages_to_show(total_pages, new_page)
+        pagination_children = html.Nav(
+            children=[
+                html.Ul(
+                    className="pagination",
+                    children=[
+                        html.Li(
+                            className="page-item disabled" if new_page == 1 else "page-item",
+                            children=html.Button(
+                                "Previous",
+                                className="page-link",
+                                id={"type": "cameras-page-control", "index": "prev"},
+                            ),
+                        ),
+                        *[
+                            html.Li(
+                                className=(
+                                    "page-item disabled"
+                                    if p == "..."
+                                    else "page-item active"
+                                    if p == new_page
+                                    else "page-item"
+                                ),
+                                children=(
+                                    html.Span("...", className="page-link")
+                                    if p == "..."
+                                    else html.Button(
+                                        str(p),
+                                        className="page-link",
+                                        id={"type": "cameras-page-control", "index": p},
+                                    )
+                                ),
+                            )
+                            for p in pages_to_show
+                        ],
+                        html.Li(
+                            className="page-item disabled" if new_page == total_pages else "page-item",
+                            children=html.Button(
+                                "Next",
+                                className="page-link",
+                                id={"type": "cameras-page-control", "index": "next"},
+                            ),
+                        ),
+                    ],
+                )
+            ]
+        )
+
+    return tiles, pagination_children, new_page
 
 
-# =========================
+
 #   ROUTES MODALS
-# =========================
+
 @callback(
     Output("add-route-modal", "className"),
     Input("open-add-route-modal-btn", "n_clicks"),
@@ -1896,7 +2081,6 @@ def toggle_add_route_modal(open_n, close_n, cancel_n, confirm_n):
     Output("edit-route-length", "value"),
     Output("edit-route-lanes", "value"),
     Output("edit-route-description", "value"),
-    Output("edit-route-priority", "value"),
     Input({"type": "open-edit-route-modal-btn", "index": ALL}, "n_clicks"),
     Input("close-edit-route-modal-btn", "n_clicks"),
     Input("cancel-edit-route-modal-btn", "n_clicks"),
@@ -1909,7 +2093,7 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
 
     if isinstance(trig, dict) and trig.get("type") == "open-edit-route-modal-btn":
         if not triggered_value:
-            return "modal-overlay hidden", "", "", "", "", "", ""
+            return "modal-overlay hidden", "", "", "", "", ""
 
         route_id = trig.get("index")
         try:
@@ -1917,7 +2101,7 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
             resp.raise_for_status()
             r = resp.json()
         except Exception:
-            return "modal-overlay", route_id, "", "", "", "", ""
+            return "modal-overlay", route_id, "", "", "", ""
 
         return (
             "modal-overlay",
@@ -1926,10 +2110,9 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
             r.get("length_km") or "",
             r.get("lanes") or "",
             r.get("description") or "",
-            r.get("priority") or "",
         )
 
-    return "modal-overlay hidden", "", "", "", "", "", ""
+    return "modal-overlay hidden", "", "", "", "", ""
 
 
 @callback(
@@ -1946,13 +2129,11 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
     State("add-route-length", "value"),
     State("add-route-lanes", "value"),
     State("add-route-description", "value"),
-    State("add-route-priority", "value"),
     State("edit-route-id", "value"),
     State("edit-route-name", "value"),
     State("edit-route-length", "value"),
     State("edit-route-lanes", "value"),
     State("edit-route-description", "value"),
-    State("edit-route-priority", "value"),
     prevent_initial_call=True,
 )
 def routes_crud_actions(
@@ -1963,13 +2144,11 @@ def routes_crud_actions(
     add_length,
     add_lanes,
     add_desc,
-    add_priority,
     edit_id,
     edit_name,
     edit_length,
     edit_lanes,
     edit_desc,
-    edit_priority,
 ):
     trig = ctx.triggered_id
     triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
@@ -1979,7 +2158,7 @@ def routes_crud_actions(
         if not add_id or not add_name:
             return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-        payload = {"id": add_id, "name": add_name, "priority": safe_int(add_priority) or 1}
+        payload = {"id": add_id, "name": add_name}
         length_val = safe_float(add_length)
         lanes_val = safe_int(add_lanes)
 
@@ -2044,10 +2223,6 @@ def routes_crud_actions(
 
         if edit_desc not in (None, "", " "):
             payload["description"] = edit_desc
-
-        prio_val = safe_int(edit_priority)
-        if prio_val is not None:
-            payload["priority"] = prio_val
 
         if payload:
             ok = False
@@ -2215,9 +2390,8 @@ def autoclose_routes_feedback(n, modal_class, status):
     return dash.no_update, dash.no_update, dash.no_update
 
 
-# =========================
 #   CAMERAS MODALS + CRUD
-# =========================
+
 @callback(
     Output("add-camera-modal", "className"),
     Input("open-add-camera-modal-btn", "n_clicks"),
@@ -2580,9 +2754,10 @@ def autoclose_cameras_feedback(n, modal_class, status):
         return "modal-overlay hidden swal-overlay", None, True
 
     return dash.no_update, dash.no_update, dash.no_update
-# =========================
+
 #   USERS TABLE
-# =========================
+
+
 @callback(
     Output("users-table-body", "children"),
     Output("users-pagination-wrapper", "children"),

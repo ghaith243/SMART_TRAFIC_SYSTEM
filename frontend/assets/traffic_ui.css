@@ -1348,6 +1348,9 @@ input:checked+.toggle-slider:before {
   flex-direction:column;
   background: #f2f2f2;
   border: 2px dashed #cfcfcf;
+  position: relative;
+  aspect-ratio: 16 / 9;
+  min-height: 240px;
 }
 
 .add-circle-btn{
@@ -1362,7 +1365,7 @@ input:checked+.toggle-slider:before {
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(78, 173, 222, 0.25);
   transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
-  margin-top: 6px;
+  margin-top: 0;
 }
 
 .add-circle-btn:hover{
@@ -1377,7 +1380,7 @@ input:checked+.toggle-slider:before {
 }
 
 .add-tile-label{
-  margin-top: 6px;
+  margin-top: 10px;
   font-weight: 700;
   color: #666;
 }
