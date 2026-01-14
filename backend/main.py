@@ -11,6 +11,7 @@ from .api import video_stream as video_router
 from .api import auth as auth_router
 from .api import map as map_router
 from .api import users as users_router
+from .api import chatbot as chatbot_router
 
 app = FastAPI(title="Smart Traffic Backend", version="0.1.0")
 
@@ -41,6 +42,7 @@ app.include_router(video_router.router)        # /stream/{camera_code}
 app.include_router(auth_router.router)         # login / signup
 app.include_router(map_router.router)          # map + path
 app.include_router(users_router.router)        # users
+app.include_router(chatbot_router.router)      # chatbot
 
 if __name__ == "__main__":
     import uvicorn

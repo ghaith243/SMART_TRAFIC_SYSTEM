@@ -29,6 +29,13 @@ def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return radius * c
 
 
+def _bbox_for_radius(lat: float, lon: float, radius_m: float) -> Tuple[float, float, float, float]:
+    lat_delta = radius_m / 111320.0
+    lon_scale = max(math.cos(math.radians(lat)), 0.00001)
+    lon_delta = radius_m / (111320.0 * lon_scale)
+    return (lat - lat_delta, lat + lat_delta, lon - lon_delta, lon + lon_delta)
+
+
 def _route_congestion_factors(db: Session) -> Dict[str, float]:
     latest = (
         db.query(
@@ -152,6 +159,52 @@ def list_edges(db: Session = Depends(get_db)):
             )
         )
     return result
+
+
+@router.get("/nearest", response_model=schemas.RoadNodeRead)
+def find_nearest_node(
+    lat: float,
+    lon: float,
+    radius_m: float = 1500.0,
+    max_radius_m: float = 12000.0,
+    step_m: float = 1500.0,
+    exclude_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    radius = max(200.0, float(radius_m))
+    max_radius = max(radius, float(max_radius_m))
+    step = max(200.0, float(step_m))
+
+    best_node = None
+    best_dist = None
+    while radius <= max_radius:
+        min_lat, max_lat, min_lon, max_lon = _bbox_for_radius(lat, lon, radius)
+        query = (
+            db.query(models.RoadNode)
+            .filter(models.RoadNode.latitude.isnot(None))
+            .filter(models.RoadNode.longitude.isnot(None))
+            .filter(models.RoadNode.latitude >= min_lat)
+            .filter(models.RoadNode.latitude <= max_lat)
+            .filter(models.RoadNode.longitude >= min_lon)
+            .filter(models.RoadNode.longitude <= max_lon)
+        )
+        if exclude_id is not None:
+            query = query.filter(models.RoadNode.id != exclude_id)
+        approx = func.pow(models.RoadNode.latitude - lat, 2) + func.pow(models.RoadNode.longitude - lon, 2)
+        candidate = query.order_by(approx).limit(1).first()
+        if candidate:
+            dist = _haversine_m(lat, lon, candidate.latitude, candidate.longitude)
+            if best_dist is None or dist < best_dist:
+                best_dist = dist
+                best_node = candidate
+            if best_node is not None:
+                return best_node
+        radius += step
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="No road node found near the given point.",
+    )
 
 
 @router.post("/path", response_model=schemas.PathResponse)

@@ -9,6 +9,8 @@ def main():
     # Timescale: extension + hypertable
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS timescaledb;"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS idx_road_nodes_lat_lon ON road_nodes (latitude, longitude);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS idx_road_nodes_lon_lat ON road_nodes (longitude, latitude);"))
 
         # Global lock to avoid double init (backend/worker)
         conn.execute(text("SELECT pg_advisory_lock(123456);"))

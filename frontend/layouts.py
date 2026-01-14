@@ -460,6 +460,65 @@ def build_user_page(app):
                                 attribution="© OpenStreetMap contributors",
                                 maxZoom=19,
                             ),
+                            dl.Polyline(
+                                id="user-path-distance-outline",
+                                positions=[],
+                                color="#ffffff",
+                                weight=10,
+                                opacity=0.95,
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.Polyline(
+                                id="user-path-distance-line",
+                                positions=[],
+                                color="#1a73e8",
+                                weight=6,
+                                opacity=1,
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.Polyline(
+                                id="user-path-congestion-outline",
+                                positions=[],
+                                color="#ffffff",
+                                weight=0,
+                                opacity=0,
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.Polyline(
+                                id="user-path-congestion-line",
+                                positions=[],
+                                color="#7c3aed",
+                                weight=4,
+                                opacity=0.95,
+                                dashArray="10 10",
+                                lineCap="round",
+                                lineJoin="round",
+                            ),
+                            dl.CircleMarker(
+                                id="user-path-start",
+                                center=[0, 0],
+                                radius=8,
+                                color="#1d4ed8",
+                                fill=True,
+                                fillColor="#ffffff",
+                                fillOpacity=1,
+                                weight=3,
+                                opacity=0,
+                            ),
+                            dl.CircleMarker(
+                                id="user-path-end",
+                                center=[0, 0],
+                                radius=8,
+                                color="#ef4444",
+                                fill=True,
+                                fillColor="#ef4444",
+                                fillOpacity=1,
+                                weight=3,
+                                opacity=0,
+                            ),
                             dl.LayerGroup(id="user-map-layer"),
                         ],
                     )
@@ -606,6 +665,25 @@ def build_user_page(app):
             ),
 
             html.Div(
+                className="user-map-legend",
+                children=[
+                    html.Div(
+                        className="user-map-legend-item",
+                        children=[
+                            html.Span(className="user-map-legend-swatch user-map-legend-swatch-distance"),
+                            html.Span("Distance seulement", className="user-map-legend-label"),
+                        ],
+                    ),
+                    html.Div(
+                        className="user-map-legend-item",
+                        children=[
+                            html.Span(className="user-map-legend-swatch user-map-legend-swatch-congestion"),
+                            html.Span("Distance + congestion", className="user-map-legend-label"),
+                        ],
+                    ),
+                ],
+            ),
+            html.Div(
                 className="user-map-panel user-map-panel-left",
                 children=[
                     html.Div(
@@ -636,6 +714,34 @@ def build_user_page(app):
                                 ],
                             ),
                             html.Div(id="path-result", className="user-path-result"),
+                        ],
+                    ),
+                    html.Div(
+                        className="user-chat-card",
+                        children=[
+                            html.Div("Traffic Assistant", className="user-panel-title"),
+                            html.Div(
+                                className="user-chat-input-row",
+                                children=[
+                                    dcc.Input(
+                                        id="chatbot-message",
+                                        type="text",
+                                        placeholder="Ex: rue khaznadar, est-ce qu'il y a un bouchon ?",
+                                        className="user-chat-input",
+                                        value="",
+                                    ),
+                                    html.Button(
+                                        "Send",
+                                        id="chatbot-send-btn",
+                                        className="user-chat-send",
+                                        type="button",
+                                    ),
+                                ],
+                            ),
+                            html.Div(id="chatbot-status-pill", className="user-chat-status-pill"),
+                            html.Div(id="chatbot-response-text", className="user-chat-response"),
+                            html.Div(id="chatbot-response-meta", className="user-chat-meta"),
+                            html.Div(id="chatbot-suggestions", className="user-chat-suggestions"),
                         ],
                     ),
                 ],
@@ -778,6 +884,181 @@ def build_users_page():
                         id="users-pagination-wrapper",
                         className="d-flex justify-content-center mt-4",
                         children=[],
+                    ),
+                ],
+            )
+        ],
+    )
+
+
+def build_add_route_modal():
+    return html.Div(
+        id="add-route-modal",
+        className="modal-overlay hidden",
+        children=[
+            html.Div(
+                className="modal",
+                children=[
+                    html.Div(
+                        className="modal-header",
+                        children=[
+                            html.H2("Add New Route", className="modal-title"),
+                            html.Button(
+                                "Ч-",
+                                id="close-add-route-modal-btn",
+                                className="close-btn",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-id", type="text", placeholder=" "),
+                            html.Label("Route ID (ex: R1)", htmlFor="add-route-id"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-name", type="text", placeholder=" "),
+                            html.Label("Name", htmlFor="add-route-name"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-length", type="number", placeholder=" "),
+                            html.Label("Length (km)", htmlFor="add-route-length"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-lanes", type="number", placeholder=" "),
+                            html.Label("Lanes", htmlFor="add-route-lanes"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-priority", type="number", placeholder=" "),
+                            html.Label("Priority", htmlFor="add-route-priority"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-description", type="text", placeholder=" "),
+                            html.Label("Description", htmlFor="add-route-description"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-footer",
+                        children=[
+                            html.Button(
+                                "Add Route",
+                                id="confirm-add-route-modal-btn",
+                                className="btn-btn btn-btn-primary",
+                                type="button",
+                            ),
+                            html.Button(
+                                "Cancel",
+                                id="cancel-add-route-modal-btn",
+                                className="btn-btn btn-btn-secondary",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        ],
+    )
+
+
+def build_edit_route_modal():
+    return html.Div(
+        id="edit-route-modal",
+        className="modal-overlay hidden",
+        children=[
+            html.Div(
+                className="modal",
+                children=[
+                    html.Div(
+                        className="modal-header",
+                        children=[
+                            html.H2("Edit Route", className="modal-title"),
+                            html.Button(
+                                "Ч-",
+                                id="close-edit-route-modal-btn",
+                                className="close-btn",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(
+                                id="edit-route-id",
+                                type="text",
+                                placeholder=" ",
+                                readOnly=True,
+                            ),
+                            html.Label("Route ID", htmlFor="edit-route-id"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-name", type="text", placeholder=" "),
+                            html.Label("Name", htmlFor="edit-route-name"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-length", type="number", placeholder=" "),
+                            html.Label("Length (km)", htmlFor="edit-route-length"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-lanes", type="number", placeholder=" "),
+                            html.Label("Lanes", htmlFor="edit-route-lanes"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-priority", type="number", placeholder=" "),
+                            html.Label("Priority", htmlFor="edit-route-priority"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-description", type="text", placeholder=" "),
+                            html.Label("Description", htmlFor="edit-route-description"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-footer",
+                        children=[
+                            html.Button(
+                                "Save Changes",
+                                id="confirm-edit-route-modal-btn",
+                                className="btn-btn btn-btn-primary",
+                                type="button",
+                            ),
+                            html.Button(
+                                "Cancel",
+                                id="cancel-edit-route-modal-btn",
+                                className="btn-btn btn-btn-secondary",
+                                type="button",
+                            ),
+                        ],
                     ),
                 ],
             )
@@ -1287,13 +1568,33 @@ def build_layout(app):
             dcc.Store(id="user-path-store", data=None),
             dcc.Store(id="user-search-history-store", data=[]),
             dcc.Store(id="user-directions-open", data=False),
+            dcc.Store(id="chatbot-response-store", data=None),
+            dcc.Store(id="user-geo-request", data=None),
+            dcc.Store(id="user-geo-store", data=None),
             dcc.Interval(id="user-map-interval", interval=10 * 1000, n_intervals=0),
             html.Div(id="user-welcome", style={"display": "none"}),
             html.Div(id="user-map-resize-signal", style={"display": "none"}),
+            dcc.Interval(id="splash-timer", interval=1500, n_intervals=0, disabled=True),
+            dcc.Store(id="splash-target", data=""),
+
+            # ===== SPLASH =====
+            html.Div(
+                id="page-splash",
+                className="splash-screen",
+                style={"display": "none"},
+                children=[
+                    html.Img(
+                        src=app.get_asset_url("icons/logo.png"),
+                        className="splash-logo",
+                        alt="Smart Traffic",
+                    )
+                ],
+            ),
 
             # ===== ADMIN CONTAINER =====
             html.Div(
                 id="admin-container",
+                style={"display": "none"},
                 children=[
                     build_top_navbar(app, "logout-btn"),
                     html.Div(
@@ -1320,6 +1621,8 @@ def build_layout(app):
                             ),
                         ],
                     ),
+                    build_add_route_modal(),
+                    build_edit_route_modal(),
                     build_add_camera_modal(),
                     build_edit_camera_modal(),
                     build_confirm_delete_route_modal(),
