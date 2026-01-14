@@ -305,7 +305,6 @@ def build_login_page(app):
                                     "Don't have an account? ",
                                     dcc.Link("Sign up now", href="/signup"),
                                     html.Br(),
-                                    dcc.Link("Admin login", href="/admin/login"),
                                 ],
                             ),
                         ],
@@ -1584,7 +1583,7 @@ def build_layout(app):
             dcc.Interval(id="user-camera-interval", interval=800, n_intervals=0, disabled=True),
             html.Div(id="user-welcome", style={"display": "none"}),
             html.Div(id="user-map-resize-signal", style={"display": "none"}),
-            dcc.Interval(id="splash-timer", interval=1500, n_intervals=0, disabled=True),
+            dcc.Interval(id="splash-timer", interval=4000, n_intervals=0, disabled=True),
             dcc.Store(id="splash-target", data=""),
 
             html.Div(
@@ -1596,7 +1595,11 @@ def build_layout(app):
                         src=app.get_asset_url("icons/logo.png"),
                         className="splash-logo",
                         alt="Smart Traffic",
-                    )
+                    ),
+                    html.Div(
+                        "Smart roads smooth journeys!",
+                        className="splash-tagline",
+                    ),
                 ],
             ),
 
