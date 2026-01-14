@@ -83,6 +83,17 @@ def toggle_user_profile_menu(n_clicks):
     return "user-profile-menu open" if n_clicks % 2 == 1 else "user-profile-menu"
 
 
+@callback(
+    Output("admin-profile-menu", "className"),
+    Input("admin-profile-btn", "n_clicks"),
+    prevent_initial_call=True,
+)
+def toggle_admin_profile_menu(n_clicks):
+    if not n_clicks:
+        return dash.no_update
+    return "top-navbar__profile-menu open" if n_clicks % 2 == 1 else "top-navbar__profile-menu"
+
+
 clientside_callback(
     """
     function(pathname, containerStyle) {
@@ -306,7 +317,7 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
     Output("auth-username", "data", allow_duplicate=True),
     Output("auth-role", "data", allow_duplicate=True),
     Output("url", "pathname", allow_duplicate=True),
-    Input("logout-btn", "n_clicks"),
+    Input("logout-btn-admin", "n_clicks"),
     Input("logout-btn-user", "n_clicks"),
     State("url", "pathname"),
     prevent_initial_call=True,
@@ -956,6 +967,9 @@ def search_location_on_map(
                 query,
                 new_history,
                 base_path_data,
+                msg,
+                dash.no_update,
+                dash.no_update,
             )
 
         try:
@@ -1084,6 +1098,200 @@ def render_search_history(history, directions_open):
     return items
 
 
+# =========================================================
+# CHATBOT (USER MAP)
+# =========================================================
+def _build_chatbot_suggestions(items):
+    buttons = []
+    for item in items or []:
+        if not item:
+            continue
+        buttons.append(
+            html.Button(
+                item,
+                id={"type": "chatbot-suggestion", "index": item},
+                className="user-chat-suggestion-btn",
+                type="button",
+            )
+        )
+    return buttons
+
+
+@callback(
+    Output("chatbot-response-store", "data"),
+    Output("chatbot-response-text", "children"),
+    Output("chatbot-response-meta", "children"),
+    Output("chatbot-status-pill", "children"),
+    Output("chatbot-status-pill", "className"),
+    Output("chatbot-suggestions", "children"),
+    Output("chatbot-message", "value"),
+    Output("user-path-store", "data", allow_duplicate=True),
+    Output("user-map-center", "data", allow_duplicate=True),
+    Output("user-map-zoom", "data", allow_duplicate=True),
+    Input("chatbot-send-btn", "n_clicks"),
+    Input("chatbot-message", "n_submit"),
+    State("chatbot-message", "value"),
+    State("user-geo-store", "data"),
+    prevent_initial_call=True,
+)
+def ask_chatbot(n_clicks, n_submit, message, geo_store):
+    if not n_clicks and not n_submit:
+        return (
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+        )
+
+    message = (message or "").strip()
+    if not message:
+        return (
+            dash.no_update,
+            "Type a question first.",
+            "",
+            "Traffic: unknown",
+            "user-chat-status-pill neutral",
+            [],
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+        )
+
+    payload = {"message": message}
+    geo_lat = safe_float((geo_store or {}).get("lat"))
+    geo_lon = safe_float((geo_store or {}).get("lon"))
+    if geo_lat is not None and geo_lon is not None:
+        payload["user_lat"] = geo_lat
+        payload["user_lon"] = geo_lon
+
+    try:
+        resp = requests.post(f"{API_INTERNAL_URL}/chat/ask", json=payload, timeout=8)
+        resp.raise_for_status()
+        data = resp.json() or {}
+    except Exception as e:
+        return (
+            dash.no_update,
+            f"Chat error: {e}",
+            "",
+            "Traffic: unknown",
+            "user-chat-status-pill neutral",
+            [],
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
+        )
+
+    reply = data.get("reply") or "No response."
+    suggestions = _build_chatbot_suggestions(data.get("suggestions") or [])
+
+    level = data.get("congestion_level") or data.get("camera_congestion_level")
+    is_congested = data.get("is_congested")
+    pill_label = "Traffic: unknown"
+    pill_class = "user-chat-status-pill neutral"
+    if level:
+        pill_label = f"Level: {level}"
+    if is_congested is True:
+        pill_class = "user-chat-status-pill warn"
+    elif is_congested is False:
+        pill_class = "user-chat-status-pill ok"
+
+    meta_parts = []
+    if data.get("camera_code"):
+        cam_name = data.get("camera_name") or data.get("camera_code")
+        meta_parts.append(f"Camera: {cam_name} ({data.get('camera_code')})")
+    if data.get("camera_vehicle_count") is not None:
+        meta_parts.append(f"Vehicles: {data.get('camera_vehicle_count')}")
+    if data.get("route_ids"):
+        meta_parts.append(f"Routes: {', '.join([str(r) for r in data.get('route_ids')])}")
+    if data.get("horizon_minutes") is not None:
+        meta_parts.append(f"Horizon: {data.get('horizon_minutes')} min")
+    meta_text = " | ".join(meta_parts)
+
+    path_store = dash.no_update
+    center = dash.no_update
+    zoom = dash.no_update
+    path_points = data.get("path") or []
+    positions = []
+    for p in path_points:
+        lat = safe_float(p.get("latitude"))
+        lon = safe_float(p.get("longitude"))
+        if lat is None or lon is None:
+            continue
+        positions.append([lat, lon])
+
+    if positions:
+        start_lat, start_lon = positions[0]
+        end_lat, end_lon = positions[-1]
+        path_store = {
+            "path": path_points,
+            "path_positions": positions,
+            "start": {"lat": start_lat, "lon": start_lon, "label": data.get("origin") or "Start"},
+            "end": {"lat": end_lat, "lon": end_lon, "label": data.get("destination") or "Destination"},
+        }
+        center = {
+            "lat": sum(p[0] for p in positions) / len(positions),
+            "lon": sum(p[1] for p in positions) / len(positions),
+        }
+        zoom = 14
+    else:
+        cam_lat = safe_float(data.get("camera_lat"))
+        cam_lon = safe_float(data.get("camera_lon"))
+        if cam_lat is not None and cam_lon is not None:
+            center = {"lat": cam_lat, "lon": cam_lon}
+            zoom = 15
+
+    return (
+        data,
+        reply,
+        meta_text,
+        pill_label,
+        pill_class,
+        suggestions,
+        "",
+        path_store,
+        center,
+        zoom,
+    )
+
+
+@callback(
+    Output("chatbot-message", "value", allow_duplicate=True),
+    Input({"type": "chatbot-suggestion", "index": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def use_chatbot_suggestion(_clicks):
+    trig = ctx.triggered_id
+    if not trig or not isinstance(trig, dict):
+        return dash.no_update
+    return trig.get("index") or dash.no_update
+
+
+@callback(
+    Output("user-chat-shell", "className"),
+    Output("chatbot-open", "data"),
+    Input("chatbot-toggle-btn", "n_clicks"),
+    Input("chatbot-close-btn", "n_clicks"),
+    State("chatbot-open", "data"),
+    prevent_initial_call=True,
+)
+def toggle_chat_shell(open_clicks, close_clicks, is_open):
+    trig = ctx.triggered_id
+    if trig == "chatbot-close-btn":
+        return "user-chat-shell closed", False
+
+    new_state = not bool(is_open)
+    cls = "user-chat-shell open" if new_state else "user-chat-shell closed"
+    return cls, new_state
+
+
 @callback(
     Output("user-directions-open", "data"),
     Output("user-map-search-card", "className"),
@@ -1151,19 +1359,27 @@ def toggle_user_map_fullscreen(n_clicks, is_full):
     Output("selected-camera-meta", "children"),
     Output("user-camera-card", "style"),
     Input({"type": "user-camera-marker", "index": ALL}, "n_clicks"),
+    Input("chatbot-response-store", "data"),
     State("cameras-cache", "data"),
     State("selected-camera", "data"),
     prevent_initial_call=True,
 )
-def select_camera_from_map(_clicks, cameras_cache, selected_camera):
+def select_camera_from_map(_clicks, chat_data, cameras_cache, selected_camera):
     trig = ctx.triggered_id
-    triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
-    if not trig or not isinstance(trig, dict):
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
-    if not triggered_value:
+    if trig == "chatbot-response-store":
+        code = (chat_data or {}).get("camera_code") or ""
+        force_select = True
+        if not code:
+            return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    elif isinstance(trig, dict) and trig.get("type") == "user-camera-marker":
+        triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
+        if not triggered_value:
+            return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        code = trig.get("index") or ""
+        force_select = False
+    else:
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-    code = trig.get("index") or ""
     if not code:
         return dash.no_update, "Select a camera", "", {"display": "none"}, "No camera code.", {"display": "none"}
 
@@ -1174,8 +1390,18 @@ def select_camera_from_map(_clicks, cameras_cache, selected_camera):
             cam_obj = c
             break
 
+    if not cam_obj and trig == "chatbot-response-store":
+        cam_obj = {
+            "camera_code": code,
+            "name": (chat_data or {}).get("camera_name"),
+            "route_id": (chat_data or {}).get("camera_route_id"),
+            "is_active": (chat_data or {}).get("camera_is_active"),
+            "congestion_level": (chat_data or {}).get("camera_congestion_level"),
+            "vehicle_count": (chat_data or {}).get("camera_vehicle_count"),
+        }
+
     current_code = (selected_camera or {}).get("camera_code")
-    if current_code == code:
+    if not force_select and current_code == code:
         return (
             None,
             "Select a camera",
@@ -1185,8 +1411,26 @@ def select_camera_from_map(_clicks, cameras_cache, selected_camera):
             {"display": "none"},
         )
 
-    stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream?t={int(time.time())}"
-    return {"camera_code": code}, "", stream_url, {"display": "block"}, "", {"display": "block"}
+    name = (cam_obj or {}).get("name") or code
+    route_id = (cam_obj or {}).get("route_id") or "N/A"
+    is_active = (cam_obj or {}).get("is_active")
+    if is_active is True:
+        status = "Active"
+    elif is_active is False:
+        status = "Inactive"
+    else:
+        status = "Unknown"
+    congestion = (cam_obj or {}).get("congestion_level")
+    vehicle_count = (cam_obj or {}).get("vehicle_count")
+
+    meta = f"Route: {route_id} | Status: {status}"
+    if congestion is not None:
+        meta += f" | Congestion: {congestion}"
+    if vehicle_count is not None:
+        meta += f" | Vehicles: {vehicle_count}"
+
+    stream_url = f"{API_PUBLIC_URL}/cameras/{code}/annotated-stream"
+    return {"camera_code": code}, f"{name} ({code})", stream_url, {"display": "block"}, meta, {"display": "block"}
 
 
 # =========================

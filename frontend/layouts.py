@@ -22,16 +22,6 @@ def build_top_navbar(app, logout_id="logout-btn"):
                     html.Div(
                         className="top-navbar__icons-desktop",
                         children=[
-                            html.Button(
-                                className="top-navbar__icon-button",
-                                title="Logout",
-                                id=logout_id,
-                                children=html.Img(
-                                    src=app.get_asset_url("icons/settings.svg"),
-                                    className="top-navbar__icon-svg",
-                                    alt="Logout",
-                                ),
-                            ),
                             html.Div(
                                 className="alert-bell-container",
                                 children=[
@@ -51,11 +41,24 @@ def build_top_navbar(app, logout_id="logout-btn"):
                                     html.Button(
                                         className="top-navbar__icon-button",
                                         title="Profile",
+                                        id="admin-profile-btn",
                                         children=html.Img(
                                             src=app.get_asset_url("icons/profile.svg"),
                                             className="top-navbar__icon-svg",
                                             alt="Profile",
                                         ),
+                                    ),
+                                    html.Div(
+                                        id="admin-profile-menu",
+                                        className="top-navbar__profile-menu",
+                                        children=[
+                                            html.Button(
+                                                "Logout",
+                                                id="logout-btn-admin",
+                                                className="top-navbar__logout",
+                                                type="button",
+                                            ),
+                                        ],
                                     ),
                                 ],
                             ),
@@ -642,13 +645,6 @@ def build_user_page(app):
                                         id="user-profile-menu",
                                         className="user-profile-menu",
                                         children=[
-                                            html.Div(
-                                                className="user-profile-header",
-                                                children=[
-                                                    html.Div("Account", className="user-profile-title"),
-                                                    html.Div("Signed in", className="user-profile-subtitle"),
-                                                ],
-                                            ),
                                             html.Button(
                                                 "Logout",
                                                 id="logout-btn-user",
@@ -716,6 +712,70 @@ def build_user_page(app):
                                 style={"display": "none"},
                                 children="Click on a camera marker to view the detection stream.",
                             ),
+                        ],
+                    ),
+                ],
+            ),
+            html.Div(
+                id="user-chat-shell",
+                className="user-chat-shell closed",
+                children=[
+                    html.Button(
+                        id="chatbot-toggle-btn",
+                        className="user-chat-fab",
+                        type="button",
+                        children=html.Img(
+                            src=app.get_asset_url("icons/chat.svg"),
+                            className="user-chat-fab-icon",
+                            alt="Chat",
+                        ),
+                    ),
+                    html.Div(
+                        className="user-chat-panel",
+                        children=[
+                            html.Div(
+                                className="user-chat-card",
+                                children=[
+                                    html.Div(
+                                        className="user-chat-header",
+                                        children=[
+                                            html.Div("Traffic Assistant", className="user-panel-title"),
+                                            html.Button(
+                                                id="chatbot-close-btn",
+                                                className="user-chat-close",
+                                                type="button",
+                                                children="x",
+                                            ),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="user-chat-input-row",
+                                        children=[
+                                            dcc.Input(
+                                                id="chatbot-message",
+                                                type="text",
+                                                placeholder="Ex: rue khaznadar, est-ce qu'il y a un bouchon ?",
+                                                className="user-chat-input",
+                                                value="",
+                                            ),
+                                            html.Button(
+                                                id="chatbot-send-btn",
+                                                className="user-chat-send",
+                                                type="button",
+                                                children=html.Img(
+                                                    src=app.get_asset_url("icons/send.svg"),
+                                                    className="user-chat-send-icon",
+                                                    alt="Send",
+                                                ),
+                                            ),
+                                        ],
+                                    ),
+                                    html.Div(id="chatbot-status-pill", className="user-chat-status-pill"),
+                                    html.Div(id="chatbot-response-text", className="user-chat-response"),
+                                    html.Div(id="chatbot-response-meta", className="user-chat-meta"),
+                                    html.Div(id="chatbot-suggestions", className="user-chat-suggestions"),
+                                ],
+                            )
                         ],
                     ),
                 ],
@@ -822,6 +882,181 @@ def build_users_page():
                         id="users-pagination-wrapper",
                         className="d-flex justify-content-center mt-4",
                         children=[],
+                    ),
+                ],
+            )
+        ],
+    )
+
+
+def build_add_route_modal():
+    return html.Div(
+        id="add-route-modal",
+        className="modal-overlay hidden",
+        children=[
+            html.Div(
+                className="modal",
+                children=[
+                    html.Div(
+                        className="modal-header",
+                        children=[
+                            html.H2("Add New Route", className="modal-title"),
+                            html.Button(
+                                "Ч-",
+                                id="close-add-route-modal-btn",
+                                className="close-btn",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-id", type="text", placeholder=" "),
+                            html.Label("Route ID (ex: R1)", htmlFor="add-route-id"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-name", type="text", placeholder=" "),
+                            html.Label("Name", htmlFor="add-route-name"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-length", type="number", placeholder=" "),
+                            html.Label("Length (km)", htmlFor="add-route-length"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-lanes", type="number", placeholder=" "),
+                            html.Label("Lanes", htmlFor="add-route-lanes"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-priority", type="number", placeholder=" "),
+                            html.Label("Priority", htmlFor="add-route-priority"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="add-route-description", type="text", placeholder=" "),
+                            html.Label("Description", htmlFor="add-route-description"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-footer",
+                        children=[
+                            html.Button(
+                                "Add Route",
+                                id="confirm-add-route-modal-btn",
+                                className="btn-btn btn-btn-primary",
+                                type="button",
+                            ),
+                            html.Button(
+                                "Cancel",
+                                id="cancel-add-route-modal-btn",
+                                className="btn-btn btn-btn-secondary",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        ],
+    )
+
+
+def build_edit_route_modal():
+    return html.Div(
+        id="edit-route-modal",
+        className="modal-overlay hidden",
+        children=[
+            html.Div(
+                className="modal",
+                children=[
+                    html.Div(
+                        className="modal-header",
+                        children=[
+                            html.H2("Edit Route", className="modal-title"),
+                            html.Button(
+                                "Ч-",
+                                id="close-edit-route-modal-btn",
+                                className="close-btn",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(
+                                id="edit-route-id",
+                                type="text",
+                                placeholder=" ",
+                                readOnly=True,
+                            ),
+                            html.Label("Route ID", htmlFor="edit-route-id"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-name", type="text", placeholder=" "),
+                            html.Label("Name", htmlFor="edit-route-name"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-length", type="number", placeholder=" "),
+                            html.Label("Length (km)", htmlFor="edit-route-length"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-lanes", type="number", placeholder=" "),
+                            html.Label("Lanes", htmlFor="edit-route-lanes"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-priority", type="number", placeholder=" "),
+                            html.Label("Priority", htmlFor="edit-route-priority"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-group",
+                        children=[
+                            dcc.Input(id="edit-route-description", type="text", placeholder=" "),
+                            html.Label("Description", htmlFor="edit-route-description"),
+                        ],
+                    ),
+                    html.Div(
+                        className="form-footer",
+                        children=[
+                            html.Button(
+                                "Save Changes",
+                                id="confirm-edit-route-modal-btn",
+                                className="btn-btn btn-btn-primary",
+                                type="button",
+                            ),
+                            html.Button(
+                                "Cancel",
+                                id="cancel-edit-route-modal-btn",
+                                className="btn-btn btn-btn-secondary",
+                                type="button",
+                            ),
+                        ],
                     ),
                 ],
             )
@@ -1331,6 +1566,8 @@ def build_layout(app):
             dcc.Store(id="user-path-store", data=None),
             dcc.Store(id="user-search-history-store", data=[]),
             dcc.Store(id="user-directions-open", data=False),
+            dcc.Store(id="chatbot-response-store", data=None),
+            dcc.Store(id="chatbot-open", data=False),
             dcc.Store(id="user-geo-request", data=None),
             dcc.Store(id="user-geo-store", data=None),
             dcc.Interval(id="user-map-interval", interval=10 * 1000, n_intervals=0),
@@ -1383,6 +1620,8 @@ def build_layout(app):
                             ),
                         ],
                     ),
+                    build_add_route_modal(),
+                    build_edit_route_modal(),
                     build_add_camera_modal(),
                     build_edit_camera_modal(),
                     build_confirm_delete_route_modal(),

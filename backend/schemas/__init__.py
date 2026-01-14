@@ -15,6 +15,7 @@ from .map_schema import (
     PathPoint,
     PathResponse,
 )
+from .chatbot_schema import ChatRequest, ChatResponse
 
 __all__ = [
     "RouteBase",
@@ -33,4 +34,6 @@ __all__ = [
     "PathRequest",
     "PathPoint",
     "PathResponse",
+    "ChatRequest",
+    "ChatResponse",
 ]
