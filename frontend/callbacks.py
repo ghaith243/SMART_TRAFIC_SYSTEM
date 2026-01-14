@@ -364,8 +364,9 @@ CAMERA_SVG_URI = f"data:image/svg+xml;utf8,{quote(CAMERA_SVG)}"
     Input("user-map-center", "data"),
     Input("user-map-zoom", "data"),
     Input("url", "pathname"),
+    State("cameras-cache", "data"),
 )
-def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
+def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname, cached_cameras):
     if not (pathname or "").startswith("/user"):
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
@@ -378,7 +379,9 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname):
         cameras_resp.raise_for_status()
         cameras = cameras_resp.json() or []
     except Exception:
-        cameras = []
+        cameras = cached_cameras or []
+    if not cameras and cached_cameras:
+        cameras = cached_cameras
 
     if show_edges:
         try:
@@ -1285,7 +1288,7 @@ def ask_chatbot(n_clicks, n_submit, message, geo_store):
         payload["user_lon"] = geo_lon
 
     try:
-        resp = requests.post(f"{API_INTERNAL_URL}/chat/ask", json=payload, timeout=8)
+        resp = requests.post(f"{API_INTERNAL_URL}/chat/ask", json=payload, timeout=20)
         resp.raise_for_status()
         data = resp.json() or {}
     except Exception as e:
@@ -1382,6 +1385,9 @@ def ask_chatbot(n_clicks, n_submit, message, geo_store):
 )
 def use_chatbot_suggestion(_clicks):
     trig = ctx.triggered_id
+    triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
+    if not triggered_value:
+        return dash.no_update
     if not trig or not isinstance(trig, dict):
         return dash.no_update
     return trig.get("index") or dash.no_update
