@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    services:
+      timescaledb:
+        image: timescale/timescaledb:2.11.2-pg14
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: traffic_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r backend/requirements_api.txt -r frontend/requirements_fe.txt pytest httpx pyflakes
+      - name: Lint
+        run: |
+          python -m pyflakes backend tests
+          python -m pyflakes frontend/callbacks.py frontend/layouts.py frontend/config.py
+      - name: Backend tests (disposable database)
+        run: pytest -q
+        env:
+          ALLOW_DESTRUCTIVE_TESTS: "1"
+          DATABASE_URL: postgresql://postgres:test@localhost:5432/traffic_test
+          REDIS_URL: redis://localhost:6379/0
+      - name: Build images
+        run: docker compose build backend frontend

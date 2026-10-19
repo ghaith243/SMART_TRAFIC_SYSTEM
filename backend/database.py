@@ -1,6 +1,5 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.exc import SQLAlchemyError
 
 from .config.settings import DATABASE_URL
 from .models import Base
@@ -11,13 +10,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db():
-   
-    try:
-        Base.metadata.create_all(bind=engine)
-
-    except SQLAlchemyError as e:
-
-        raise
+    Base.metadata.create_all(bind=engine)
 
 
 def get_db():

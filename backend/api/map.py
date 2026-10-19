@@ -1,6 +1,7 @@
 import heapq
 import math
 import os
+from datetime import timedelta
 from typing import Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,12 +10,17 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import models, schemas
+from ..services.graph_cache import Adjacency, NodeRec, get_graph
+from backend.utils.clock import utcnow
 
 router = APIRouter(prefix="/map", tags=["map"])
 
 CONGESTION_SCORE_WEIGHT = float(os.getenv("CONGESTION_SCORE_WEIGHT", "3.0"))
 VEHICLE_COUNT_WEIGHT = float(os.getenv("VEHICLE_COUNT_WEIGHT", "0.08"))
 MAX_VEHICLE_FACTOR = float(os.getenv("MAX_VEHICLE_FACTOR", "3.0"))
+# Metrics older than this no longer describe the current traffic; the window also keeps the
+# query on the most recent TimescaleDB chunks instead of scanning the whole hypertable.
+CONGESTION_WINDOW_MINUTES = float(os.getenv("CONGESTION_WINDOW_MINUTES", "15"))
 
 
 def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -37,11 +43,14 @@ def _bbox_for_radius(lat: float, lon: float, radius_m: float) -> Tuple[float, fl
 
 
 def _route_congestion_factors(db: Session) -> Dict[str, float]:
+    cutoff = utcnow() - timedelta(minutes=CONGESTION_WINDOW_MINUTES)
+
     latest = (
         db.query(
             models.TrafficMetric.route_id.label("route_id"),
             func.max(models.TrafficMetric.timestamp).label("max_ts"),
         )
+        .filter(models.TrafficMetric.timestamp >= cutoff)
         .group_by(models.TrafficMetric.route_id)
         .subquery()
     )
@@ -55,6 +64,7 @@ def _route_congestion_factors(db: Session) -> Dict[str, float]:
                 models.TrafficMetric.timestamp == latest.c.max_ts,
             ),
         )
+        .filter(models.TrafficMetric.timestamp >= cutoff)
         .all()
     )
 
@@ -74,8 +84,8 @@ def _route_congestion_factors(db: Session) -> Dict[str, float]:
 
 
 def _a_star_path(
-    graph: Dict[int, List[Tuple[int, float, str]]],
-    nodes: Dict[int, models.RoadNode],
+    graph: Adjacency,
+    nodes: Dict[int, NodeRec],
     start: int,
     goal: int,
     factors: Dict[str, float],
@@ -92,12 +102,16 @@ def _a_star_path(
     open_heap: List[Tuple[float, int]] = [(0.0, start)]
     came_from: Dict[int, Tuple[int, float, str]] = {}
     cost_so_far: Dict[int, float] = {start: 0.0}
+    closed: set[int] = set()
 
     while open_heap:
         _, current = heapq.heappop(open_heap)
 
         if current == goal:
             break
+        if current in closed:
+            continue
+        closed.add(current)
 
         for neighbor, length_m, route_id in graph.get(current, []):
             factor = factors.get(route_id, 1.0)
@@ -128,6 +142,15 @@ def _a_star_path(
     path_nodes.reverse()
     path_routes.reverse()
     return path_nodes, total_length, cost_so_far[goal], path_routes
+
+
+def _path_points(path_nodes: List[int], nodes: Dict[int, NodeRec]) -> List[schemas.PathPoint]:
+    points: List[schemas.PathPoint] = []
+    for node_id in path_nodes:
+        node = nodes.get(node_id)
+        if node and node.latitude is not None and node.longitude is not None:
+            points.append(schemas.PathPoint(node_id=node_id, latitude=node.latitude, longitude=node.longitude))
+    return points
 
 
 @router.get("/nodes", response_model=List[schemas.RoadNodeRead])
@@ -175,8 +198,6 @@ def find_nearest_node(
     max_radius = max(radius, float(max_radius_m))
     step = max(200.0, float(step_m))
 
-    best_node = None
-    best_dist = None
     while radius <= max_radius:
         min_lat, max_lat, min_lon, max_lon = _bbox_for_radius(lat, lon, radius)
         query = (
@@ -193,12 +214,7 @@ def find_nearest_node(
         approx = func.pow(models.RoadNode.latitude - lat, 2) + func.pow(models.RoadNode.longitude - lon, 2)
         candidate = query.order_by(approx).limit(1).first()
         if candidate:
-            dist = _haversine_m(lat, lon, candidate.latitude, candidate.longitude)
-            if best_dist is None or dist < best_dist:
-                best_dist = dist
-                best_node = candidate
-            if best_node is not None:
-                return best_node
+            return candidate
         radius += step
 
     raise HTTPException(
@@ -209,10 +225,13 @@ def find_nearest_node(
 
 @router.post("/path", response_model=schemas.PathResponse)
 def find_path(payload: schemas.PathRequest, db: Session = Depends(get_db)):
-    nodes = {n.id: n for n in db.query(models.RoadNode).all()}
-    edges = db.query(models.RoadEdge).all()
+    start = payload.start_node_id
+    goal = payload.end_node_id
 
-    if payload.start_node_id not in nodes or payload.end_node_id not in nodes:
+    road_graph = get_graph(db, required_nodes=(start, goal))
+    nodes = road_graph.nodes
+
+    if start not in nodes or goal not in nodes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Start or end node not found",
@@ -220,36 +239,13 @@ def find_path(payload: schemas.PathRequest, db: Session = Depends(get_db)):
 
     factors = _route_congestion_factors(db) if payload.use_congestion else {}
 
-    graph: Dict[int, List[Tuple[int, float, str]]] = {}
-    for e in edges:
-        if e.length_m is None or e.length_m <= 0:
-            continue
-        graph.setdefault(e.from_node_id, []).append((e.to_node_id, e.length_m, e.route_id))
-        if e.is_bidirectional:
-            graph.setdefault(e.to_node_id, []).append((e.from_node_id, e.length_m, e.route_id))
-
-    start = payload.start_node_id
-    goal = payload.end_node_id
-
-    path_nodes, total_length, total_cost, _ = _a_star_path(graph, nodes, start, goal, factors)
+    path_nodes, total_length, total_cost, _ = _a_star_path(road_graph.adjacency, nodes, start, goal, factors)
 
     if not path_nodes:
         return schemas.PathResponse(path=[], total_length_m=0.0, total_cost=0.0, message="No path found")
 
-    path_points = []
-    for node_id in path_nodes:
-        node = nodes.get(node_id)
-        if node and node.latitude is not None and node.longitude is not None:
-            path_points.append(
-                schemas.PathPoint(
-                    node_id=node_id,
-                    latitude=node.latitude,
-                    longitude=node.longitude,
-                )
-            )
-
     return schemas.PathResponse(
-        path=path_points,
+        path=_path_points(path_nodes, nodes),
         total_length_m=round(total_length, 2),
         total_cost=round(total_cost, 2),
         message="Path computed successfully",

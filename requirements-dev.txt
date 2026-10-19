@@ -1,3 +1,7 @@
 -r backend/requirements_api.txt
 -r backend/requirements_worker.txt
 -r frontend/requirements_fe.txt
+pytest>=8,<9
+httpx>=0.27,<1
+pyflakes>=3,<4
+# Browser tests only: pip install playwright && playwright install chromium

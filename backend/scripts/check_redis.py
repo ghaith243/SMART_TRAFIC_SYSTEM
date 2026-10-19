@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime, timezone
 
 import redis
@@ -6,7 +7,7 @@ from backend.config.settings import REDIS_URL
 from backend.schemas.camera_schemas import CameraFrame
 
 print("check_redis.py starting")
-print("REDIS_URL =", REDIS_URL)
+print("REDIS_URL =", re.sub(r"://([^:@/]+):[^@]*@", r"://\1:***@", REDIS_URL))
 
 try:
     r = redis.from_url(REDIS_URL, decode_responses=True)

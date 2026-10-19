@@ -1,11 +1,32 @@
 import argparse
+import logging
 import time
 from datetime import datetime, timedelta
 from typing import Iterable, List, Tuple
 
 from backend.analysis.metrics_builder import compute_congestion_level
+from backend.config import settings
 from backend.database import SessionLocal, init_db
+from backend.logging_config import configure_logging
 from backend import models
+from backend.utils.clock import utcnow
+
+logger = logging.getLogger("prediction_worker")
+
+
+def purge_old_detections(db) -> int:
+    """TimescaleDB retention only drops traffic_metrics chunks; detections are purged here."""
+    days = settings.METRICS_RETENTION_DAYS
+    if days <= 0:
+        return 0
+    cutoff = utcnow() - timedelta(days=days)
+    deleted = (
+        db.query(models.VehicleDetection)
+        .filter(models.VehicleDetection.metric_timestamp < cutoff)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return deleted
 
 
 def parse_horizons(raw: str) -> List[int]:
@@ -137,7 +158,7 @@ def run_once(
     model_name: str,
     replace_future: bool,
 ) -> int:
-    now = datetime.utcnow()
+    now = utcnow()
     cutoff = now - timedelta(minutes=window_minutes)
 
     db = SessionLocal()
@@ -171,6 +192,9 @@ def run_once(
             total += len(preds)
 
         db.commit()
+        purged = purge_old_detections(db)
+        if purged:
+            logger.info("Purged %s vehicle detections older than %s days", purged, settings.METRICS_RETENTION_DAYS)
         return total
     finally:
         db.close()
@@ -194,6 +218,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    configure_logging()
     horizons = parse_horizons(args.horizons)
     init_db()
 
@@ -205,7 +230,7 @@ def main() -> None:
             model_name=args.model_name,
             replace_future=not args.keep_future,
         )
-        print(f"Inserted {total} predictions.")
+        logger.info("Inserted %s predictions", total)
         return
 
     while True:
@@ -218,9 +243,9 @@ def main() -> None:
                 model_name=args.model_name,
                 replace_future=not args.keep_future,
             )
-            print(f"Inserted {total} predictions.")
+            logger.info("Inserted %s predictions", total)
         except Exception as exc:
-            print(f"Prediction worker error: {exc}")
+            logger.exception("Prediction worker error: %s", exc)
         elapsed = time.time() - start
         time.sleep(max(1.0, args.interval_sec - elapsed))
 

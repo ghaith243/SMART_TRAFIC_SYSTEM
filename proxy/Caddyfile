@@ -1,0 +1,36 @@
+# Single public entry point: the Dash UI at / and the FastAPI backend under /api.
+# "localhost" gets an automatically generated local certificate; a public domain gets Let's Encrypt.
+{
+	# Browsers drop MJPEG streams whenever they leave a page; Caddy would log each one as a warning.
+	log {
+		level ERROR
+	}
+}
+
+{$SITE_ADDRESS:localhost} {
+	# Empty for automatic certificates (local CA for "localhost", Let's Encrypt for a public domain);
+	# set CADDY_TLS="tls internal" for a self-signed certificate on a private hostname or IP.
+	{$CADDY_TLS}
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	handle_path /api/* {
+		reverse_proxy backend:8000 {
+			# MJPEG camera streams never end: forward each frame as soon as it arrives.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:8050 {
+			flush_interval -1
+		}
+	}
+}

@@ -1,7 +1,8 @@
 import asyncio
 import base64
+import logging
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
@@ -19,7 +20,9 @@ from ..services.redis_camera_service import (
     get_latest_annotated_jpeg,
     get_latest_raw_jpeg,
 )
-from ..messaging.rabbitmq_camera import publish_camera_command
+from .deps import require_admin
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
@@ -29,7 +32,7 @@ BLANK_JPG = base64.b64decode(
 
 async def mjpeg_generator(camera_code: str):
     while True:
-        jpg = get_latest_annotated_jpeg(camera_code) or BLANK_JPG
+        jpg = await asyncio.to_thread(get_latest_annotated_jpeg, camera_code) or BLANK_JPG
         yield (
             b"--frame\r\n"
             b"Content-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
@@ -39,7 +42,7 @@ async def mjpeg_generator(camera_code: str):
 
 async def raw_mjpeg_generator(camera_code: str):
     while True:
-        jpg = get_latest_raw_jpeg(camera_code) or BLANK_JPG
+        jpg = await asyncio.to_thread(get_latest_raw_jpeg, camera_code) or BLANK_JPG
         yield (
             b"--frame\r\n"
             b"Content-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
@@ -69,38 +72,8 @@ def latest_jpeg(camera_code: str):
     return Response(content=jpg, media_type="image/jpeg")
 
 
-@router.get("/", response_model=List[CameraResponse])
-def list_cameras(db: Session = Depends(get_db)):
-    cameras = db.query(Camera).order_by(Camera.id).all()
-
-    codes = [c.camera_code for c in cameras]
-    frames = get_latest_frames_bulk(codes)
-
-    result: List[CameraResponse] = []
-    for camera in cameras:
-        frame = frames.get(camera.camera_code)
-
-        result.append(
-            CameraResponse(
-                id=camera.id,
-                camera_code=camera.camera_code,
-                name=camera.name,
-                route_id=camera.route_id,
-                source_type=camera.source_type,
-                source_url=camera.source_url,
-                is_active=camera.is_active,
-                location_lat=camera.location_lat,
-                location_lon=camera.location_lon,
-                congestion_level=frame.congestion_level if frame else "N/A",
-                vehicle_count=frame.vehicle_count if frame else 0,
-                avg_speed_kmh=frame.avg_speed_kmh if frame else 0.0,
-            )
-        )
-    return result
-
-
-def _camera_response_with_metrics(camera: Camera) -> CameraResponse:
-    frame = get_latest_frame(camera.camera_code)
+def _to_response(camera: Camera, frame: Optional[CameraFrame]) -> CameraResponse:
+    """Camera row + the latest live metrics from Redis (N/A when the worker has not reported yet)."""
     return CameraResponse(
         id=camera.id,
         camera_code=camera.camera_code,
@@ -109,12 +82,23 @@ def _camera_response_with_metrics(camera: Camera) -> CameraResponse:
         source_type=camera.source_type,
         source_url=camera.source_url,
         is_active=camera.is_active,
-        location_lat=getattr(camera, "location_lat", None),
-        location_lon=getattr(camera, "location_lon", None),
+        location_lat=camera.location_lat,
+        location_lon=camera.location_lon,
         congestion_level=frame.congestion_level if frame else "N/A",
         vehicle_count=frame.vehicle_count if frame else 0,
         avg_speed_kmh=frame.avg_speed_kmh if frame else 0.0,
     )
+
+
+@router.get("/", response_model=List[CameraResponse])
+def list_cameras(db: Session = Depends(get_db)):
+    cameras = db.query(Camera).order_by(Camera.id).all()
+    frames = get_latest_frames_bulk([c.camera_code for c in cameras])
+    return [_to_response(camera, frames.get(camera.camera_code)) for camera in cameras]
+
+
+def _camera_response_with_metrics(camera: Camera) -> CameraResponse:
+    return _to_response(camera, get_latest_frame(camera.camera_code))
 
 
 
@@ -127,7 +111,9 @@ def get_camera(camera_code: str, db: Session = Depends(get_db)):
 
 
 @router.put("/{camera_code}", response_model=CameraResponse)
-def update_camera(camera_code: str, payload: CameraUpdate, db: Session = Depends(get_db)):
+def update_camera(
+    camera_code: str, payload: CameraUpdate, db: Session = Depends(get_db), _admin=Depends(require_admin)
+):
     camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
@@ -155,16 +141,12 @@ def update_camera(camera_code: str, payload: CameraUpdate, db: Session = Depends
 
 
 @router.delete("/{camera_code}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_camera(camera_code: str, db: Session = Depends(get_db)):
+def delete_camera(camera_code: str, db: Session = Depends(get_db), _admin=Depends(require_admin)):
     camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
     try:
-        camera.is_active = False
-        db.commit()
-        db.refresh(camera)
-
         metric_keys = (
             db.query(
                 TrafficMetric.route_id.label("route_id"),
@@ -202,7 +184,7 @@ def delete_camera(camera_code: str, db: Session = Depends(get_db)):
 
 
 @router.post("/", response_model=CameraResponse, status_code=status.HTTP_201_CREATED)
-def create_camera(camera: CameraCreate, db: Session = Depends(get_db)):
+def create_camera(camera: CameraCreate, db: Session = Depends(get_db), _admin=Depends(require_admin)):
     if db.query(Camera).filter(Camera.camera_code == camera.camera_code).first():
         raise HTTPException(status_code=400, detail="Camera code already exists")
 
@@ -225,34 +207,30 @@ def create_camera(camera: CameraCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_camera)
 
+    return _to_response(new_camera, None)
 
-    return CameraResponse(
-        id=new_camera.id,
-        camera_code=new_camera.camera_code,
-        name=new_camera.name,
-        route_id=new_camera.route_id,
-        source_type=new_camera.source_type,
-        source_url=new_camera.source_url,
-        is_active=new_camera.is_active,
-        location_lat=new_camera.location_lat,
-        location_lon=new_camera.location_lon,
-        congestion_level="N/A",
-        vehicle_count=0,
-        avg_speed_kmh=0.0,
-    )
 
+
+def _set_live(camera_code: str, is_active: bool, db: Session) -> dict:
+    camera = db.query(Camera).filter(Camera.camera_code == camera_code).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+
+    # The worker processes every active camera and reloads the camera table every few seconds.
+    camera.is_active = is_active
+    db.commit()
+    logger.info("Camera %s set %s", camera_code, "active" if is_active else "inactive")
+    return {"status": "APPLIED", "camera_code": camera_code, "is_active": is_active}
 
 
 @router.post("/{camera_code}/start-live", status_code=status.HTTP_202_ACCEPTED)
-def start_live(camera_code: str):
-    publish_camera_command(camera_code, "start_stream")
-    return {"status": "QUEUED", "camera_code": camera_code}
+def start_live(camera_code: str, db: Session = Depends(get_db), _admin=Depends(require_admin)):
+    return _set_live(camera_code, True, db)
+
 
 @router.post("/{camera_code}/stop-live", status_code=status.HTTP_202_ACCEPTED)
-def stop_live(camera_code: str):
-    publish_camera_command(camera_code, "stop_stream")
-    return {"status": "QUEUED", "camera_code": camera_code}
-
+def stop_live(camera_code: str, db: Session = Depends(get_db), _admin=Depends(require_admin)):
+    return _set_live(camera_code, False, db)
 
 
 @router.get("/{camera_code}/latest-frame", response_model=CameraFrame)

@@ -1,13 +1,15 @@
 import json
+import logging
 import math
-from datetime import datetime
-from typing import Optional, Any, Dict
 from datetime import datetime, timezone
+from typing import Optional, Any, Dict
 
 import redis
 
 from ..config.settings import REDIS_URL
 from ..schemas.camera_schemas import CameraFrame
+
+logger = logging.getLogger(__name__)
 
 TTL_SECONDS = 120
 
@@ -89,7 +91,7 @@ def _build_camera_frame(data: Dict[str, Any]) -> Optional[CameraFrame]:
 
         return CameraFrame(**data)
     except Exception as e:
-        print(f"[REDIS] Error building CameraFrame: {e} | data={data}")
+        logger.warning(f"Error building CameraFrame: {e} | data={data}")
         return None
 
 
@@ -100,7 +102,7 @@ def store_latest_annotated_jpeg(camera_code: str, jpeg_bytes: bytes, ttl_seconds
     try:
         redis_bin_client.setex(key, ttl_seconds, jpeg_bytes)
     except Exception as e:
-        print(f"[REDIS] Error storing annotated jpeg for {camera_code}: {e}")
+        logger.warning(f"Error storing annotated jpeg for {camera_code}: {e}")
 
 
 def get_latest_annotated_jpeg(camera_code: str) -> Optional[bytes]:
@@ -110,7 +112,7 @@ def get_latest_annotated_jpeg(camera_code: str) -> Optional[bytes]:
     try:
         return redis_bin_client.get(key)
     except Exception as e:
-        print(f"[REDIS] Error reading annotated jpeg for {camera_code}: {e}")
+        logger.warning(f"Error reading annotated jpeg for {camera_code}: {e}")
         return None
 
 
@@ -121,7 +123,7 @@ def store_latest_raw_jpeg(camera_code: str, jpeg_bytes: bytes, ttl_seconds: int 
     try:
         redis_bin_client.setex(key, ttl_seconds, jpeg_bytes)
     except Exception as e:
-        print(f"[REDIS] Error storing raw jpeg for {camera_code}: {e}")
+        logger.warning(f"Error storing raw jpeg for {camera_code}: {e}")
 
 
 def get_latest_raw_jpeg(camera_code: str) -> Optional[bytes]:
@@ -131,7 +133,7 @@ def get_latest_raw_jpeg(camera_code: str) -> Optional[bytes]:
     try:
         return redis_bin_client.get(key)
     except Exception as e:
-        print(f"[REDIS] Error reading raw jpeg for {camera_code}: {e}")
+        logger.warning(f"Error reading raw jpeg for {camera_code}: {e}")
         return None
 
 
@@ -146,7 +148,7 @@ def store_latest_frame(frame: CameraFrame, ttl_seconds: int = TTL_SECONDS) -> No
         payload = json.dumps(data)
         redis_client.setex(key, ttl_seconds, payload)
     except Exception as e:
-        print(f"[REDIS] Error storing latest frame for {frame.camera_code}: {e}")
+        logger.warning(f"Error storing latest frame for {frame.camera_code}: {e}")
 
 
 def get_latest_frame(camera_code: str) -> Optional[CameraFrame]:
@@ -158,7 +160,7 @@ def get_latest_frame(camera_code: str) -> Optional[CameraFrame]:
     try:
         raw = redis_client.get(key)
     except Exception as e:
-        print(f"[REDIS] Error reading latest frame for {camera_code}: {e}")
+        logger.warning(f"Error reading latest frame for {camera_code}: {e}")
         return None
 
     if not raw:
@@ -167,7 +169,7 @@ def get_latest_frame(camera_code: str) -> Optional[CameraFrame]:
     try:
         data = json.loads(raw)
     except Exception as e:
-        print(f"[REDIS] Error decoding JSON for {camera_code}: {e} | raw={raw}")
+        logger.warning(f"Error decoding JSON for {camera_code}: {e} | raw={raw}")
         return None
 
     return _build_camera_frame(data)
@@ -182,7 +184,7 @@ def get_latest_frames_bulk(camera_codes: list[str]) -> dict[str, CameraFrame]:
     try:
         raws = redis_client.mget(keys)
     except Exception as e:
-        print(f"[REDIS] Error bulk reading frames: {e}")
+        logger.warning(f"Error bulk reading frames: {e}")
         return {}
 
     out: dict[str, CameraFrame] = {}

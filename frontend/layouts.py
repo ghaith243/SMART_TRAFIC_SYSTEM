@@ -149,50 +149,6 @@ def build_sidebar(app):
     )
 
 
-def build_user_sidebar(app):
-    return html.Div(
-        className="sidebar-wrapper",
-        children=[
-            html.Button(
-                id="user-sidebar-toggle",
-                className="sidebar-toggle",
-                children=html.Img(
-                    id="user-sidebar-toggle-icon",
-                    src=app.get_asset_url("icons/Close.svg"),
-                    className="toggle-icon",
-                    alt="Menu toggle",
-                ),
-            ),
-            html.Nav(
-                id="user-side-nav",
-                className="side-nav active",
-                children=html.Ul(
-                    className="menu-list",
-                    children=[
-                        html.Li(
-                            className="menu-item",
-                            children=dcc.Link(
-                                id="nav-user-home",
-                                className="menu-link",
-                                href="/user",
-                                children=[
-                                    html.Img(
-                                        id="ico-user-home",
-                                        src=app.get_asset_url("icons/route.svg"),
-                                        className="nav-ico",
-                                        alt="Home icon",
-                                    ),
-                                    html.Span("Map", className="menu-label"),
-                                ],
-                            ),
-                        ),
-                    ],
-                ),
-            ),
-        ],
-    )
-
-
 def build_login_page(app):
     return html.Div(
         className="auth-page",
@@ -525,13 +481,6 @@ def build_user_page(app):
                         ],
                     )
                 ],
-            ),
-
-            html.Button(
-                "Fullscreen",
-                id="user-map-fullscreen-btn",
-                className="user-map-fullscreen-btn",
-                type="button",
             ),
 
             html.Div(
@@ -928,10 +877,11 @@ def build_add_route_modal():
                         children=[
                             html.H2("Add New Route", className="modal-title"),
                             html.Button(
-                                "Ч-",
+                                "×",
                                 id="close-add-route-modal-btn",
                                 className="close-btn",
                                 type="button",
+                                title="Close",
                             ),
                         ],
                     ),
@@ -1006,10 +956,11 @@ def build_edit_route_modal():
                         children=[
                             html.H2("Edit Route", className="modal-title"),
                             html.Button(
-                                "Ч-",
+                                "×",
                                 id="close-edit-route-modal-btn",
                                 className="close-btn",
                                 type="button",
+                                title="Close",
                             ),
                         ],
                     ),
@@ -1093,6 +1044,7 @@ def build_add_camera_modal():
                                 id="close-add-camera-modal-btn",
                                 className="close-btn",
                                 type="button",
+                                title="Close",
                             ),
                         ],
                     ),
@@ -1215,6 +1167,7 @@ def build_edit_camera_modal():
                                 id="close-edit-camera-modal-btn",
                                 className="close-btn",
                                 type="button",
+                                title="Close",
                             ),
                         ],
                     ),
@@ -1550,10 +1503,6 @@ def build_layout(app):
         children=[
             dcc.Location(id="url", refresh=False),
 
-            dcc.Store(id="auth-token", storage_type="local"),
-            dcc.Store(id="auth-username", storage_type="local"),
-            dcc.Store(id="auth-role", storage_type="local"),
-
             dcc.Store(id="current-page", data=1),
             dcc.Store(id="users-current-page", data=1),
             dcc.Store(id="cameras-current-page", data=1),
@@ -1569,7 +1518,6 @@ def build_layout(app):
 
             dcc.Store(id="user-map-center", data={"lat": 36.8065, "lon": 10.1815}),
             dcc.Store(id="user-map-zoom", data=12),
-            dcc.Store(id="user-map-fullscreen", data=False),
             dcc.Store(id="selected-camera", data=None),
             dcc.Store(id="cameras-cache", data=[]),
             dcc.Store(id="user-path-store", data=None),
@@ -1581,10 +1529,11 @@ def build_layout(app):
             dcc.Store(id="user-geo-store", data=None),
             dcc.Interval(id="user-map-interval", interval=10 * 1000, n_intervals=0),
             dcc.Interval(id="user-camera-interval", interval=800, n_intervals=0, disabled=True),
-            html.Div(id="user-welcome", style={"display": "none"}),
             html.Div(id="user-map-resize-signal", style={"display": "none"}),
             dcc.Interval(id="splash-timer", interval=4000, n_intervals=0, disabled=True),
             dcc.Store(id="splash-target", data=""),
+            # Logs the browser out as soon as the JWT has expired (see expire_session).
+            dcc.Interval(id="session-check", interval=30 * 1000, n_intervals=0),
 
             html.Div(
                 id="page-splash",

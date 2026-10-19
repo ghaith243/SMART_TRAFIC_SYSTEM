@@ -1,12 +1,15 @@
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import tuple_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..services import graph_cache
 from .. import models
 from .. import schemas
+from .deps import require_admin
 
 router = APIRouter(
     prefix="/routes",
@@ -32,7 +35,7 @@ def get_route(route_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/", response_model=schemas.RouteRead, status_code=status.HTTP_201_CREATED)
-def create_route(route_in: schemas.RouteCreate, db: Session = Depends(get_db)):
+def create_route(route_in: schemas.RouteCreate, db: Session = Depends(get_db), _admin=Depends(require_admin)):
 
     existing = db.query(models.Route).filter(models.Route.id == route_in.id).first()
     if existing:
@@ -56,7 +59,9 @@ def create_route(route_in: schemas.RouteCreate, db: Session = Depends(get_db)):
 
 
 @router.put("/{route_id}", response_model=schemas.RouteRead)
-def update_route(route_id: str, route_update: schemas.RouteUpdate, db: Session = Depends(get_db)):
+def update_route(
+    route_id: str, route_update: schemas.RouteUpdate, db: Session = Depends(get_db), _admin=Depends(require_admin)
+):
     route = db.query(models.Route).filter(models.Route.id == route_id).first()
     if not route:
         raise HTTPException(
@@ -74,7 +79,7 @@ def update_route(route_id: str, route_update: schemas.RouteUpdate, db: Session =
 
 
 @router.delete("/{route_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_route(route_id: str, db: Session = Depends(get_db)):
+def delete_route(route_id: str, db: Session = Depends(get_db), _admin=Depends(require_admin)):
     route = db.query(models.Route).filter(models.Route.id == route_id).first()
     if not route:
         raise HTTPException(
@@ -84,25 +89,8 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
 
     try:
         camera_ids = [
-            cid
-            for (cid,) in (
-                db.query(models.Camera.id).filter(models.Camera.route_id == route_id).all()
-            )
+            cid for (cid,) in db.query(models.Camera.id).filter(models.Camera.route_id == route_id).all()
         ]
-
-        if camera_ids:
-            (
-                db.query(models.Camera)
-                .filter(models.Camera.id.in_(camera_ids))
-                .update({models.Camera.is_active: False}, synchronize_session=False)
-            )
-        else:
-            (
-                db.query(models.Camera)
-                .filter(models.Camera.route_id == route_id)
-                .update({models.Camera.is_active: False}, synchronize_session=False)
-            )
-        db.commit()
 
         db.query(models.VehicleDetection).filter(models.VehicleDetection.route_id == route_id).delete(
             synchronize_session=False
@@ -111,6 +99,17 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
             synchronize_session=False
         )
         if camera_ids:
+            # Metrics of this route's cameras recorded under another route: delete their detections first.
+            other_metrics = (
+                db.query(models.TrafficMetric.route_id, models.TrafficMetric.timestamp)
+                .filter(models.TrafficMetric.camera_id.in_(camera_ids))
+                .subquery()
+            )
+            db.query(models.VehicleDetection).filter(
+                tuple_(models.VehicleDetection.route_id, models.VehicleDetection.metric_timestamp).in_(
+                    db.query(other_metrics.c.route_id, other_metrics.c.timestamp)
+                )
+            ).delete(synchronize_session=False)
             db.query(models.TrafficMetric).filter(models.TrafficMetric.camera_id.in_(camera_ids)).delete(
                 synchronize_session=False
             )
@@ -123,18 +122,13 @@ def delete_route(route_id: str, db: Session = Depends(get_db)):
         db.query(models.RoadEdge).filter(models.RoadEdge.route_id == route_id).delete(
             synchronize_session=False
         )
-
-        if camera_ids:
-            db.query(models.Camera).filter(models.Camera.id.in_(camera_ids)).delete(
-                synchronize_session=False
-            )
-        else:
-            db.query(models.Camera).filter(models.Camera.route_id == route_id).delete(
-                synchronize_session=False
-            )
+        db.query(models.Camera).filter(models.Camera.route_id == route_id).delete(
+            synchronize_session=False
+        )
 
         db.delete(route)
         db.commit()
+        graph_cache.invalidate()  # road_edges of this route are gone
     except IntegrityError:
         db.rollback()
         raise HTTPException(

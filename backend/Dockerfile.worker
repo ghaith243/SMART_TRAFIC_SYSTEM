@@ -4,17 +4,27 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 app \
+    && mkdir -p /app/models && chown app:app /app/models
 
 COPY requirements_worker.txt .
 
-RUN pip install --no-cache-dir --retries 10 --timeout 1000 \
+# CPU-only wheels from the PyTorch index; the same spec resolves to "+cpu" on x86_64 and to the
+# plain aarch64 build on ARM hosts (the "+cpu" tag only exists for x86_64).
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir --retries 10 --timeout 1000 \
     --index-url https://download.pytorch.org/whl/cpu \
-    torch==2.9.1+cpu torchvision==0.24.1+cpu
+    torch==2.9.1 torchvision==0.24.1
 
 RUN pip install --no-cache-dir --retries 10 --timeout 1000 -r requirements_worker.txt
 
-COPY . /app/backend
-ENV PYTHONPATH=/app
+COPY --chown=app:app . /app/backend
+ENV PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1
+
+USER app
+# Ultralytics downloads the weights into the current directory: keep it on the models volume.
+WORKDIR /app/models
 
 CMD ["python", "-m", "backend.workers.camera_worker"]

@@ -1,6 +1,5 @@
 from typing import List, Dict
 
-import cv2
 import torch
 from ultralytics import YOLO
 
@@ -44,10 +43,9 @@ class YoloVehicleDetector:
             )
 
     def detect_vehicles(self, frame_bgr) -> List[Dict]:
-        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-
+        # Ultralytics expects numpy frames in BGR order (OpenCV's native format).
         results = self.model.predict(
-            source=frame_rgb,
+            source=frame_bgr,
             conf=self.conf,
             iou=self.iou,
             imgsz=self.imgsz,

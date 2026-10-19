@@ -1,13 +1,19 @@
+import base64
+import binascii
+import json
 import math
+import os
 import re
 import time
 import requests
 from urllib.parse import quote
 
+import flask
+
 import dash
 from dash import clientside_callback
 import dash_leaflet as dl
-from dash import callback, ctx, dcc, html
+from dash import callback, ctx, html
 from dash.dependencies import Input, Output, State, ALL
 
 from config import (
@@ -16,6 +22,97 @@ from config import (
     API_PUBLIC_URL,
     PAGE_SIZE,
 )
+
+API_TIMEOUT = 10
+# The session token lives in an HttpOnly cookie (never readable by page scripts); callbacks run on
+# the server and read it from the request.
+SESSION_COOKIE = "st_session"
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() in ("1", "true", "yes", "on")
+PASSWORD_MIN_LENGTH = 8
+
+
+def api_url(*segments):
+    """Backend URL; each path segment is URL-encoded because ids may contain '/', '?' or '#'."""
+    return API_INTERNAL_URL + "/" + "/".join(quote(str(seg), safe="") for seg in segments)
+
+
+def session_token():
+    """JWT of the current browser session, or None."""
+    try:
+        return flask.request.cookies.get(SESSION_COOKIE) or None
+    except RuntimeError:
+        return None
+
+
+def client_ip_headers():
+    """Lets the backend rate-limit per browser instead of per Dash server."""
+    try:
+        ip = flask.request.remote_addr
+    except RuntimeError:
+        ip = None
+    return {"X-Forwarded-For": ip} if ip else {}
+
+
+def auth_headers(token=None):
+    token = token or session_token()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def set_session_cookie(token, max_age):
+    ctx.response.set_cookie(
+        SESSION_COOKIE, token, max_age=max_age, httponly=True, secure=COOKIE_SECURE, samesite="Lax", path="/"
+    )
+
+
+def clear_session_cookie():
+    ctx.response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, secure=COOKIE_SECURE, samesite="Lax")
+
+
+def api_error(resp, session=True):
+    """Readable message for a failed backend response (FastAPI validation errors are lists)."""
+    if session and resp.status_code == 401:
+        return "Your session has expired, please log in again."
+    if session and resp.status_code == 403:
+        return "Admin access is required for this action."
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return resp.text or f"HTTP {resp.status_code}"
+    if isinstance(detail, list):
+        return "; ".join(str(e.get("msg", e)) if isinstance(e, dict) else str(e) for e in detail)
+    return str(detail or f"HTTP {resp.status_code}")
+
+
+def token_claims(token):
+    """Unverified claims of a JWT that has not expired yet; the backend verifies the signature on
+    every protected call, the UI only uses this to decide what to show."""
+    if not token or not isinstance(token, str):
+        return None
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+    except (IndexError, ValueError, binascii.Error):
+        return None
+    if not isinstance(claims, dict):
+        return None
+    exp = claims.get("exp")
+    if exp is not None and float(exp) <= time.time():
+        return None
+    return claims
+
+
+def token_is_valid(token):
+    return token_claims(token) is not None
+
+
+def session_claims():
+    return token_claims(session_token())
+
+
+def admin_session():
+    claims = session_claims()
+    return bool(claims and claims.get("role") == "admin")
 
 
 # SIDEBARS / NAV
@@ -127,8 +224,6 @@ clientside_callback(
     Input("url", "pathname"),
 )
 def set_signup_title(pathname):
-    if (pathname or "").startswith("/admin"):
-        return "Hello Admin, Ready to Get Started?"
     return "Hello, Ready to Get Started?"
 
 
@@ -137,13 +232,11 @@ def set_signup_title(pathname):
     Output("splash-timer", "disabled"),
     Output("splash-target", "data"),
     Input("url", "pathname"),
-    State("auth-token", "data"),
-    State("auth-role", "data"),
 )
-def toggle_splash(pathname, token, role):
+def toggle_splash(pathname):
     hide = {"display": "none"}
     show = {"display": "flex"}
-    if token:
+    if session_claims():
         return hide, True, ""
     if pathname == "/":
         return show, False, "/login"
@@ -174,22 +267,21 @@ def splash_redirect(n_intervals, disabled, target):
     Output("page-signup", "style"),
     Output("user-container", "style"),
     Input("url", "pathname"),
-    State("auth-token", "data"),
-    State("auth-role", "data"),
 )
-def route_visibility(pathname, token, role):
+def route_visibility(pathname):
     hide = {"display": "none"}
     show = {"display": "block"}
 
-    if token:
-        if role == "admin":
+    claims = session_claims()
+    if claims:
+        if claims.get("role") == "admin":
             return show, hide, hide, hide
         return hide, hide, hide, show
 
     if pathname in ("/", "/admin"):
         return hide, hide, hide, hide
 
-    if pathname in ("/signup", "/admin/signup"):
+    if pathname == "/signup":
         return hide, hide, show, hide
 
     return hide, show, hide, hide
@@ -197,9 +289,24 @@ def route_visibility(pathname, token, role):
 
 #   AUTH
 @callback(
-    Output("auth-token", "data", allow_duplicate=True),
-    Output("auth-username", "data", allow_duplicate=True),
-    Output("auth-role", "data", allow_duplicate=True),
+    Output("url", "pathname", allow_duplicate=True),
+    Input("session-check", "n_intervals"),
+    State("url", "pathname"),
+    prevent_initial_call=True,
+)
+def expire_session(n_intervals, pathname):
+    """Log the browser out once its token has expired instead of leaving a dead 'logged in' UI."""
+    if not n_intervals:
+        return dash.no_update
+    token = session_token()
+    protected = (pathname or "").startswith(("/admin", "/user"))
+    if not token or token_is_valid(token) or not protected:
+        return dash.no_update
+    clear_session_cookie()
+    return "/admin/login" if (pathname or "").startswith("/admin") else "/login"
+
+
+@callback(
     Output("login-error", "children"),
     Output("url", "pathname", allow_duplicate=True),
     Input("login-submit", "n_clicks"),
@@ -210,44 +317,39 @@ def route_visibility(pathname, token, role):
 )
 def handle_login(n_clicks, email, password, pathname):
     if not n_clicks:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        return dash.no_update, dash.no_update
 
     if not email or not password:
-        return dash.no_update, dash.no_update, dash.no_update, "Email and password are required.", dash.no_update
+        return "Email and password are required.", dash.no_update
 
     try:
         resp = requests.post(
             f"{API_AUTH_URL}/auth/login",
             json={"email": email, "password": password},
+            headers=client_ip_headers(),
             timeout=10,
         )
+    except requests.RequestException:
+        return "Cannot reach the server, try again later.", dash.no_update
 
-        if resp.status_code != 200:
-            msg = (
-                resp.json().get("detail")
-                if resp.headers.get("content-type", "").startswith("application/json")
-                else resp.text
-            )
-            return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
+    if resp.status_code != 200:
+        return api_error(resp, session=False), dash.no_update
 
-        data = resp.json()
-        token = data["token"]["access_token"]
-        role = data["token"].get("role") or data["user"].get("role")
+    data = resp.json()
+    token = data["token"]["access_token"]
+    role = data["token"].get("role") or data["user"].get("role")
 
-        if (pathname or "") == "/admin/login" and role != "admin":
-            return dash.no_update, dash.no_update, dash.no_update, "This account is not an admin.", dash.no_update
+    if (pathname or "") == "/admin/login" and role != "admin":
+        return "This account is not an admin.", dash.no_update
 
-        destination = "/admin/routes" if role == "admin" else "/user"
-        return token, data["user"]["username"], role, "", destination
-
-    except Exception as e:
-        return dash.no_update, dash.no_update, dash.no_update, f"Login error: {e}", dash.no_update
+    claims = token_claims(token) or {}
+    max_age = max(60, int(float(claims.get("exp", time.time() + 3600)) - time.time()))
+    set_session_cookie(token, max_age)
+    destination = "/admin/routes" if role == "admin" else "/user"
+    return "", destination
 
 
 @callback(
-    Output("auth-token", "data", allow_duplicate=True),
-    Output("auth-username", "data", allow_duplicate=True),
-    Output("auth-role", "data", allow_duplicate=True),
     Output("signup-error", "children"),
     Output("url", "pathname", allow_duplicate=True),
     Input("signup-submit", "n_clicks"),
@@ -255,55 +357,45 @@ def handle_login(n_clicks, email, password, pathname):
     State("signup-username", "value"),
     State("signup-password", "value"),
     State("signup-confirm-password", "value"),
-    State("url", "pathname"),
     prevent_initial_call=True,
 )
-def handle_signup(n_clicks, email, username, password, confirm_password, pathname):
+def handle_signup(n_clicks, email, username, password, confirm_password):
     if not n_clicks:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        return dash.no_update, dash.no_update
 
     if not email or not username or not password or not confirm_password:
-        return dash.no_update, dash.no_update, dash.no_update, "All fields are required.", dash.no_update
+        return "All fields are required.", dash.no_update
 
     if not is_valid_email(email):
-        return dash.no_update, dash.no_update, dash.no_update, "Invalid email format.", dash.no_update
+        return "Invalid email format.", dash.no_update
 
     if password != confirm_password:
-        return dash.no_update, dash.no_update, dash.no_update, "Passwords do not match.", dash.no_update
+        return "Passwords do not match.", dash.no_update
+
+    if len(username.strip()) < 3:
+        return "Username must have at least 3 characters.", dash.no_update
+
+    if len(password) < PASSWORD_MIN_LENGTH:
+        return f"Password must have at least {PASSWORD_MIN_LENGTH} characters.", dash.no_update
 
     try:
-        inferred_role = "admin" if (pathname or "").startswith("/admin") else "user"
-
+        # Accounts are always created with the "user" role; admins are promoted on the backend.
         resp = requests.post(
             f"{API_AUTH_URL}/auth/signup",
-            json={
-                "email": email,
-                "username": username,
-                "password": password,
-                "role": inferred_role,
-            },
+            json={"email": email, "username": username.strip(), "password": password},
+            headers=client_ip_headers(),
             timeout=10,
         )
+    except requests.RequestException:
+        return "Cannot reach the server, try again later.", dash.no_update
 
-        if resp.status_code not in (200, 201):
-            msg = (
-                resp.json().get("detail")
-                if resp.headers.get("content-type", "").startswith("application/json")
-                else resp.text
-            )
-            return dash.no_update, dash.no_update, dash.no_update, msg, dash.no_update
+    if resp.status_code not in (200, 201):
+        return api_error(resp, session=False), dash.no_update
 
-        target_login = "/admin/login" if inferred_role == "admin" else "/login"
-        return None, None, None, "", target_login
-
-    except Exception as e:
-        return dash.no_update, dash.no_update, dash.no_update, f"Signup error: {e}", dash.no_update
+    return "", "/login"
 
 
 @callback(
-    Output("auth-token", "data", allow_duplicate=True),
-    Output("auth-username", "data", allow_duplicate=True),
-    Output("auth-role", "data", allow_duplicate=True),
     Output("url", "pathname", allow_duplicate=True),
     Input("logout-btn-admin", "n_clicks"),
     Input("logout-btn-user", "n_clicks"),
@@ -312,32 +404,21 @@ def handle_signup(n_clicks, email, username, password, confirm_password, pathnam
 )
 def handle_logout(n_clicks_admin, n_clicks_user, pathname):
     if not n_clicks_admin and not n_clicks_user:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        return dash.no_update
 
-    target = "/admin/login" if (pathname or "").startswith("/admin") else "/login"
-    return None, None, None, target
-
-
-@callback(
-    Output("user-welcome", "children"),
-    Input("auth-username", "data"),
-)
-def update_user_welcome(username):
-    return ""
+    token = session_token()
+    if token:
+        try:  # best effort: the token is also dropped client-side right below
+            requests.post(f"{API_AUTH_URL}/auth/logout", headers=auth_headers(), timeout=5)
+        except requests.RequestException:
+            pass
+    clear_session_cookie()
+    return "/admin/login" if (pathname or "").startswith("/admin") else "/login"
 
 
 # USER MAP (Leaflet)
 DEFAULT_MAP_CENTER = (36.8090, 10.1590)
 
-CAMERA_SVG = (
-    "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>"
-    "<rect x='4' y='10' width='18' height='12' rx='3' fill='#1D4ED8'/>"
-    "<circle cx='13' cy='16' r='4.5' fill='#E0F2FE'/>"
-    "<circle cx='13' cy='16' r='2.2' fill='#1D4ED8'/>"
-    "<path d='M22 12L28 9V23L22 20V12Z' fill='#3B82F6'/>"
-    "</svg>"
-)
-CAMERA_SVG_URI = f"data:image/svg+xml;utf8,{quote(CAMERA_SVG)}"
 
 
 @callback(
@@ -356,10 +437,6 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname, 
     if not (pathname or "").startswith("/user"):
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-    cameras = []
-    edges = []
-    show_edges = False
-
     try:
         cameras_resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=3)
         cameras_resp.raise_for_status()
@@ -368,35 +445,6 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname, 
         cameras = cached_cameras or []
     if not cameras and cached_cameras:
         cameras = cached_cameras
-
-    if show_edges:
-        try:
-            edges_resp = requests.get(f"{API_INTERNAL_URL}/map/edges", timeout=3)
-            edges_resp.raise_for_status()
-            edges = edges_resp.json() or []
-        except Exception:
-            edges = []
-
-    edge_polylines = []
-    edge_positions = []
-    if show_edges:
-        for e in edges:
-            from_lat = safe_float(e.get("from_lat"))
-            from_lon = safe_float(e.get("from_lon"))
-            to_lat = safe_float(e.get("to_lat"))
-            to_lon = safe_float(e.get("to_lon"))
-            if from_lat is None or from_lon is None or to_lat is None or to_lon is None:
-                continue
-            positions = [[from_lat, from_lon], [to_lat, to_lon]]
-            edge_positions.extend(positions)
-            edge_polylines.append(
-                dl.Polyline(
-                    positions=positions,
-                    color="#94a3b8",
-                    weight=1,
-                    opacity=0.08,
-                )
-            )
 
     cam_lats, cam_lons = [], []
     camera_markers = []
@@ -425,99 +473,24 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname, 
             )
         )
 
-    path_positions = []
-    start_marker = None
-    end_marker = None
-    start_lat = None
-    start_lon = None
-    end_lat = None
-    end_lon = None
-
-    if path_data:
-        start = path_data.get("start") or {}
-        end = path_data.get("end") or {}
-        start_lat = safe_float(start.get("lat"))
-        start_lon = safe_float(start.get("lon"))
-        end_lat = safe_float(end.get("lat"))
-        end_lon = safe_float(end.get("lon"))
-
-        raw_positions = path_data.get("path_positions") or []
-        for p in raw_positions:
-            if isinstance(p, (list, tuple)) and len(p) == 2:
-                lat = safe_float(p[0])
-                lon = safe_float(p[1])
-            elif isinstance(p, dict):
-                lat = safe_float(p.get("latitude") or p.get("lat"))
-                lon = safe_float(p.get("longitude") or p.get("lon"))
-            else:
-                continue
-            if lat is None or lon is None:
-                continue
-            path_positions.append([lat, lon])
-
-        if not path_positions:
-            path_points = path_data.get("path") or []
-            for p in path_points:
-                lat = safe_float(p.get("latitude") or p.get("lat"))
-                lon = safe_float(p.get("longitude") or p.get("lon"))
-                if lat is None or lon is None:
-                    continue
-                path_positions.append([lat, lon])
-        if not path_positions:
-            start_node_id = path_data.get("start_node_id")
-            end_node_id = path_data.get("end_node_id")
-            if start_node_id and end_node_id and start_node_id != end_node_id:
-                try:
-                    resp = requests.post(
-                        f"{API_INTERNAL_URL}/map/path",
-                        json={
-                            "start_node_id": start_node_id,
-                            "end_node_id": end_node_id,
-                            "use_congestion": False,
-                        },
-                        timeout=5,
-                    )
-                    resp.raise_for_status()
-                    path_payload = resp.json() or {}
-                    for p in path_payload.get("path") or []:
-                        lat = safe_float(p.get("latitude") or p.get("lat"))
-                        lon = safe_float(p.get("longitude") or p.get("lon"))
-                        if lat is None or lon is None:
-                            continue
-                        path_positions.append([lat, lon])
-                except Exception:
-                    path_positions = path_positions
-
-    if path_positions:
-        if start_lat is None or start_lon is None:
-            start_lat, start_lon = path_positions[0]
-        if end_lat is None or end_lon is None:
-            end_lat, end_lon = path_positions[-1]
-
+    # Only move the map when the view stores change or the page opens; the periodic refresh and
+    # path updates must not undo the user's panning and zooming.
+    triggered = {t["prop_id"].split(".")[0] for t in (ctx.triggered or []) if t.get("prop_id")}
+    if triggered and not triggered & {"url", "user-map-center", "user-map-zoom"}:
+        return camera_markers, cameras, dash.no_update, dash.no_update
 
     zoom = float(zoom_store or 12)
 
     if isinstance(center_store, dict) and center_store.get("lat") is not None and center_store.get("lon") is not None:
         center_lat = float(center_store["lat"])
         center_lon = float(center_store["lon"])
+    elif cam_lats:
+        center_lat = sum(cam_lats) / len(cam_lats)
+        center_lon = sum(cam_lons) / len(cam_lons)
     else:
         center_lat, center_lon = DEFAULT_MAP_CENTER
-        if cam_lats:
-            center_lat = sum(cam_lats) / len(cam_lats)
-            center_lon = sum(cam_lons) / len(cam_lons)
-        elif edge_positions:
-            edge_lats = [p[0] for p in edge_positions]
-            edge_lons = [p[1] for p in edge_positions]
-            if edge_lats and edge_lons:
-                center_lat = sum(edge_lats) / len(edge_lats)
-                center_lon = sum(edge_lons) / len(edge_lons)
 
-    layer_children = []
-    if edge_polylines:
-        layer_children.extend(edge_polylines)
-    if camera_markers:
-        layer_children.extend(camera_markers)
-    return layer_children, cameras, [center_lat, center_lon], zoom
+    return camera_markers, cameras, [center_lat, center_lon], zoom
 
 
 @callback(
@@ -622,14 +595,6 @@ def update_user_path_line(path_data):
     return [], [], [], [], dash.no_update, 0, dash.no_update, 0
 
 
-
-
-def handle_logout(n_clicks_admin, n_clicks_user, pathname):
-    if not n_clicks_admin and not n_clicks_user:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-
-    target = "/admin/login" if (pathname or "").startswith("/admin") else "/login"
-    return None, None, None, target
 
 
 #   AUTH FORM 
@@ -904,8 +869,8 @@ def search_location_on_map(
             start_resp.raise_for_status()
             start_node = start_resp.json() or {}
             start_node_id = start_node.get("id")
-        except Exception as e:
-            msg = f"Nodes error: {e}"
+        except Exception:
+            msg = "No road nodes near your points."
             return (
                 {"lat": center_lat, "lon": center_lon},
                 zoom_level,
@@ -924,8 +889,8 @@ def search_location_on_map(
             end_resp.raise_for_status()
             end_node = end_resp.json() or {}
             end_node_id = end_node.get("id")
-        except Exception as e:
-            msg = f"Nodes error: {e}"
+        except Exception:
+            msg = "No road nodes near your points."
             return (
                 {"lat": center_lat, "lon": center_lon},
                 zoom_level,
@@ -947,9 +912,6 @@ def search_location_on_map(
                 query,
                 new_history,
                 base_path_data,
-                msg,
-                dash.no_update,
-                dash.no_update,
             )
 
         try:
@@ -964,8 +926,8 @@ def search_location_on_map(
             )
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
-            msg = f"Path error: {e}"
+        except Exception:
+            msg = "Could not compute a path right now."
             return (
                 {"lat": center_lat, "lon": center_lon},
                 zoom_level,
@@ -999,10 +961,6 @@ def search_location_on_map(
             if p.get("latitude") is not None and p.get("longitude") is not None
         ]
 
-        length_m = data.get("total_length_m", 0.0)
-        total_cost = data.get("total_cost", 0.0)
-        point_count = len(data.get("path_positions") or [])
-        result_msg = f"Distance: {length_m} m | Cost: {total_cost} | Points: {point_count}"
         return (
             {"lat": center_lat, "lon": center_lon},
             zoom_level,
@@ -1012,11 +970,11 @@ def search_location_on_map(
             data,
         )
 
-    except Exception as e:
+    except Exception:
         return (
             dash.no_update,
             dash.no_update,
-            f"Geocoding error: {e}",
+            "Location search is unavailable right now, please retry.",
             dash.no_update,
             dash.no_update,
             dash.no_update,
@@ -1255,12 +1213,19 @@ def ask_chatbot(n_clicks, n_submit, message, geo_store):
 
     try:
         resp = requests.post(f"{API_INTERNAL_URL}/chat/ask", json=payload, timeout=20)
-        resp.raise_for_status()
+        if not resp.ok:
+            raise ValueError(api_error(resp, session=False))
         data = resp.json() or {}
-    except Exception as e:
+    except requests.RequestException:
+        error_text = "The assistant is unreachable right now, please retry."
+    except ValueError as e:
+        error_text = f"The assistant could not answer: {e}"
+    else:
+        error_text = None
+    if error_text:
         return (
             dash.no_update,
-            f"Chat error: {e}",
+            error_text,
             "",
             "Traffic: unknown",
             "user-chat-status-pill neutral",
@@ -1421,22 +1386,6 @@ def set_start_from_history(_clicks, directions_open):
 
 
 @callback(
-    Output("user-map-wrapper", "className"),
-    Output("user-map-fullscreen", "data"),
-    Output("user-map-fullscreen-btn", "children"),
-    Input("user-map-fullscreen-btn", "n_clicks"),
-    State("user-map-fullscreen", "data"),
-    prevent_initial_call=True,
-)
-def toggle_user_map_fullscreen(n_clicks, is_full):
-    is_full = bool(is_full)
-    new_state = not is_full
-    cls = "user-map-wrapper fullscreen" if new_state else "user-map-wrapper"
-    label = "Exit Fullscreen" if new_state else "Fullscreen"
-    return cls, new_state, label
-
-
-@callback(
     Output("user-map-legend", "className"),
     Input("user-camera-card", "style"),
     Input("user-path-store", "data"),
@@ -1575,7 +1524,23 @@ def haversine_m(lat1, lon1, lat2, lon2):
     return radius * (2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)))
 
 
+_GEOCODE_CACHE = {}
+_GEOCODE_CACHE_MAX = 256
+
+
 def geocode_location(query: str):
+    key = (query or "").strip().lower()
+    if key in _GEOCODE_CACHE:
+        return _GEOCODE_CACHE[key]
+    result = _geocode_location_uncached(query)
+    if result:
+        if len(_GEOCODE_CACHE) >= _GEOCODE_CACHE_MAX:
+            _GEOCODE_CACHE.pop(next(iter(_GEOCODE_CACHE)))
+        _GEOCODE_CACHE[key] = result
+    return result
+
+
+def _geocode_location_uncached(query: str):
     if not query:
         return None
     url = "https://nominatim.openstreetmap.org/search"
@@ -1620,7 +1585,9 @@ def build_camera_tile(cam, route_lookup):
     congestion = cam.get("congestion_level") or "N/A"
     vehicle_count = cam.get("vehicle_count", 0)
 
-    stream_url = f"{API_PUBLIC_URL}/cameras/{camera_code}/annotated-stream" if camera_code else ""
+    stream_url = (
+        f"{API_PUBLIC_URL}/cameras/{quote(camera_code, safe='')}/annotated-stream" if camera_code else ""
+    )
 
     if is_active:
         live_badge = html.Div(
@@ -1727,19 +1694,24 @@ def build_camera_tile(cam, route_lookup):
     Input("route-search", "value"),
     Input({"type": "page-control", "index": ALL}, "n_clicks"),
     Input("routes-action-done", "children"),
+    Input("url", "pathname"),
     State("current-page", "data"),
 )
-def update_routes_table_and_pagination(search_value, page_clicks, action_done, current_page):
+def update_routes_table_and_pagination(search_value, page_clicks, action_done, pathname, current_page):
+    # The routes page is the admin default for every path except the cameras and users pages.
+    if not admin_session() or pathname in ("/admin/cameras", "/admin/users"):
+        return dash.no_update, dash.no_update, dash.no_update
+
     try:
-        resp = requests.get(f"{API_INTERNAL_URL}/routes/")
+        resp = requests.get(api_url("routes", ""), timeout=API_TIMEOUT)
         resp.raise_for_status()
         routes = resp.json()
-    except Exception as e:
+    except Exception:
         error_row = html.Tr(
             children=[
                 html.Td(
-                    f"Error loading routes from backend: {e}",
-                    colSpan=7,
+                    "Error loading routes from the backend.",
+                    colSpan=6,
                     style={"textAlign": "center", "color": "red"},
                 )
             ]
@@ -1800,8 +1772,8 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
                     children=[
                         html.Td(r["id"]),
                         html.Td(r["name"]),
-                        html.Td(r.get("length_km") or ""),
-                        html.Td(r.get("lanes") or ""),
+                        html.Td("" if r.get("length_km") is None else r["length_km"]),
+                        html.Td("" if r.get("lanes") is None else r["lanes"]),
                         html.Td(r.get("description") or ""),
                         html.Td(
                             html.Div(
@@ -1901,14 +1873,19 @@ def update_routes_table_and_pagination(search_value, page_clicks, action_done, c
     Input("cameras-action-done", "children"),
     Input({"type": "cameras-page-control", "index": ALL}, "n_clicks"),
     Input("cameras-search", "value"),
+    Input("url", "pathname"),
     State("cameras-current-page", "data"),
 )
-def update_camera_tiles(n_intervals, action_done, page_clicks, search_value, current_page):
+def update_camera_tiles(n_intervals, action_done, page_clicks, search_value, pathname, current_page):
+    # Tiles hold never-ending MJPEG streams: drop them when the cameras page is not shown.
+    if not admin_session() or pathname != "/admin/cameras":
+        return [], [], current_page or 1
+
     try:
-        resp = requests.get(f"{API_INTERNAL_URL}/cameras/", timeout=3)
+        resp = requests.get(api_url("cameras", ""), timeout=API_TIMEOUT)
         resp.raise_for_status()
         cameras = resp.json()
-    except Exception as e:
+    except Exception:
         error_tiles = [
             html.Div(
                 className="camera-tile",
@@ -1917,7 +1894,7 @@ def update_camera_tiles(n_intervals, action_done, page_clicks, search_value, cur
                         className="camera-media",
                         children=[
                             html.Div(
-                                f"Error loading cameras: {e}",
+                                "Error loading cameras from the backend.",
                                 style={"color": "white", "padding": "1rem", "textAlign": "center"},
                             )
                         ],
@@ -1929,7 +1906,7 @@ def update_camera_tiles(n_intervals, action_done, page_clicks, search_value, cur
 
     route_lookup = {}
     try:
-        routes_resp = requests.get(f"{API_INTERNAL_URL}/routes/", timeout=3)
+        routes_resp = requests.get(api_url("routes", ""), timeout=API_TIMEOUT)
         routes_resp.raise_for_status()
         route_lookup = {r["id"]: (r.get("name") or r["id"]) for r in routes_resp.json()}
     except Exception:
@@ -2103,7 +2080,7 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
 
         route_id = trig.get("index")
         try:
-            resp = requests.get(f"{API_INTERNAL_URL}/routes/{route_id}")
+            resp = requests.get(api_url("routes", route_id), timeout=API_TIMEOUT)
             resp.raise_for_status()
             r = resp.json()
         except Exception:
@@ -2113,8 +2090,8 @@ def toggle_edit_route_modal(open_clicks, close_n, cancel_n, confirm_n):
             "modal-overlay",
             r["id"],
             r["name"],
-            r.get("length_km") or "",
-            r.get("lanes") or "",
+            "" if r.get("length_km") is None else r["length_km"],
+            "" if r.get("lanes") is None else r["lanes"],
             r.get("description") or "",
         )
 
@@ -2162,7 +2139,14 @@ def routes_crud_actions(
     # ADD
     if trig == "confirm-add-route-modal-btn" and triggered_value:
         if not add_id or not add_name:
-            return str(time.time()), dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+            return (
+                str(time.time()),
+                "modal-overlay swal-overlay swal--error",
+                "Route ID and name are required.",
+                "error",
+                True,
+                0,
+            )
 
         payload = {"id": add_id, "name": add_name}
         length_val = safe_float(add_length)
@@ -2178,15 +2162,14 @@ def routes_crud_actions(
         ok = False
         err_detail = None
         try:
-            resp = requests.post(f"{API_INTERNAL_URL}/routes/", json=payload, timeout=2)
+            resp = requests.post(
+                api_url("routes", ""), json=payload, headers=auth_headers(), timeout=API_TIMEOUT
+            )
             ok = 200 <= resp.status_code < 300
             if not ok:
-                if resp.headers.get("content-type", "").startswith("application/json"):
-                    err_detail = resp.json().get("detail")
-                else:
-                    err_detail = resp.text
-        except Exception as e:
-            err_detail = str(e)
+                err_detail = api_error(resp)
+        except requests.RequestException:
+            err_detail = "The backend is unreachable."
             ok = False
 
         if ok:
@@ -2234,15 +2217,14 @@ def routes_crud_actions(
             ok = False
             err_detail = None
             try:
-                resp = requests.put(f"{API_INTERNAL_URL}/routes/{edit_id}", json=payload, timeout=2)
+                resp = requests.put(
+                    api_url("routes", edit_id), json=payload, headers=auth_headers(), timeout=API_TIMEOUT
+                )
                 ok = 200 <= resp.status_code < 300
                 if not ok:
-                    if resp.headers.get("content-type", "").startswith("application/json"):
-                        err_detail = resp.json().get("detail")
-                    else:
-                        err_detail = resp.text
-            except Exception as e:
-                err_detail = str(e)
+                    err_detail = api_error(resp)
+            except requests.RequestException:
+                err_detail = "The backend is unreachable."
                 ok = False
 
             if ok:
@@ -2332,10 +2314,14 @@ def confirm_delete_route(n, pending_route_id):
         )
 
     ok = False
+    err_detail = "The backend is unreachable."
     try:
-        resp = requests.delete(f"{API_INTERNAL_URL}/routes/{pending_route_id}", timeout=2)
+        # Deleting a route also deletes its cameras and history, which can take a while.
+        resp = requests.delete(api_url("routes", pending_route_id), headers=auth_headers(), timeout=30)
         ok = resp.status_code in (200, 204)
-    except Exception:
+        if not ok:
+            err_detail = api_error(resp)
+    except requests.RequestException:
         ok = False
 
     if ok:
@@ -2355,7 +2341,7 @@ def confirm_delete_route(n, pending_route_id):
         "modal-overlay hidden swal-overlay",
         None,
         "modal-overlay swal-overlay swal--error",
-        f"Failed to delete route {pending_route_id}.",
+        f"Failed to delete route {pending_route_id}. {err_detail}",
         "error",
         True,
         0,
@@ -2408,7 +2394,10 @@ def autoclose_routes_feedback(n, modal_class, status):
 )
 def toggle_add_camera_modal(open_n, close_n, cancel_n, confirm_n):
     trig = ctx.triggered_id
-    if trig == "open-add-camera-modal-btn" and open_n:
+    triggered_value = ctx.triggered[0]["value"] if ctx.triggered else None
+    if not triggered_value:
+        return dash.no_update
+    if trig == "open-add-camera-modal-btn":
         return "modal-overlay"
     return "modal-overlay hidden"
 
@@ -2439,7 +2428,7 @@ def toggle_edit_camera_modal(open_clicks, close_n, cancel_n, confirm_n):
 
         camera_code = trig.get("index")
         try:
-            resp = requests.get(f"{API_INTERNAL_URL}/cameras/{camera_code}", timeout=2)
+            resp = requests.get(api_url("cameras", camera_code), timeout=API_TIMEOUT)
             resp.raise_for_status()
             cam = resp.json()
         except Exception:
@@ -2523,10 +2512,15 @@ def cameras_update_delete_actions(
 
         if payload:
             ok = False
+            err_detail = "The backend is unreachable."
             try:
-                resp = requests.put(f"{API_INTERNAL_URL}/cameras/{camera_code}", json=payload, timeout=2)
+                resp = requests.put(
+                    api_url("cameras", camera_code), json=payload, headers=auth_headers(), timeout=API_TIMEOUT
+                )
                 ok = 200 <= resp.status_code < 300
-            except Exception:
+                if not ok:
+                    err_detail = api_error(resp)
+            except requests.RequestException:
                 ok = False
 
             if ok:
@@ -2542,7 +2536,7 @@ def cameras_update_delete_actions(
             return (
                 str(time.time()),
                 "modal-overlay swal-overlay swal--error",
-                f"Failed to update camera {camera_code}.",
+                f"Failed to update camera {camera_code}. {err_detail}",
                 "error",
                 True,
                 0,
@@ -2603,15 +2597,12 @@ def create_camera(n, code, name, route_id, source_type, source_url, location_lat
     ok = False
     err_detail = None
     try:
-        resp = requests.post(f"{API_INTERNAL_URL}/cameras/", json=payload, timeout=2)
+        resp = requests.post(api_url("cameras", ""), json=payload, headers=auth_headers(), timeout=API_TIMEOUT)
         ok = 200 <= resp.status_code < 300
         if not ok:
-            if resp.headers.get("content-type", "").startswith("application/json"):
-                err_detail = resp.json().get("detail")
-            else:
-                err_detail = resp.text
-    except Exception as e:
-        err_detail = str(e)
+            err_detail = api_error(resp)
+    except requests.RequestException:
+        err_detail = "The backend is unreachable."
         ok = False
 
     if ok:
@@ -2698,10 +2689,13 @@ def confirm_delete_camera(n, pending_camera_code):
         )
 
     ok = False
+    err_detail = "The backend is unreachable."
     try:
-        resp = requests.delete(f"{API_INTERNAL_URL}/cameras/{pending_camera_code}", timeout=2)
+        resp = requests.delete(api_url("cameras", pending_camera_code), headers=auth_headers(), timeout=30)
         ok = resp.status_code in (200, 204)
-    except Exception:
+        if not ok:
+            err_detail = api_error(resp)
+    except requests.RequestException:
         ok = False
 
     if ok:
@@ -2721,7 +2715,7 @@ def confirm_delete_camera(n, pending_camera_code):
         "modal-overlay hidden swal-overlay",
         None,
         "modal-overlay swal-overlay swal--error",
-        f"Failed to delete camera {pending_camera_code}.",
+        f"Failed to delete camera {pending_camera_code}. {err_detail}",
         "error",
         True,
         0,
@@ -2774,18 +2768,21 @@ def autoclose_cameras_feedback(n, modal_class, status):
     State("users-current-page", "data"),
 )
 def update_users_table(search_value, page_clicks, pathname, current_page):
-    if pathname != "/admin/users":
+    if pathname != "/admin/users" or not admin_session():
         return dash.no_update, dash.no_update, dash.no_update
 
     try:
-        resp = requests.get(f"{API_INTERNAL_URL}/users/", timeout=3)
-        resp.raise_for_status()
-        users = resp.json() or []
-    except Exception as e:
+        resp = requests.get(api_url("users", ""), headers=auth_headers(), timeout=API_TIMEOUT)
+        users = (resp.json() or []) if resp.ok else None
+        load_error = None if resp.ok else api_error(resp)
+    except requests.RequestException:
+        users = None
+        load_error = "The backend is unreachable."
+    if users is None:
         error_row = html.Tr(
             children=[
                 html.Td(
-                    f"Error loading users from backend: {e}",
+                    f"Error loading users: {load_error}",
                     colSpan=6,
                     style={"textAlign": "center", "color": "red"},
                 )

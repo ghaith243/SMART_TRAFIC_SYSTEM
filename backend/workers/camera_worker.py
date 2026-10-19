@@ -1,16 +1,18 @@
+import logging
 import math
 import os
 import threading
 import time
 from collections import deque
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, Deque, Tuple, List, Any
 
 import cv2
 import numpy as np
+from sqlalchemy.exc import IntegrityError
 
-from ..config.settings import VIDEO_BASE_PATH
+from .sources import resolve_source as _resolve_source
+from ..logging_config import configure_logging
 from ..database import SessionLocal
 from ..models import Camera
 from ..analysis.yolo_detector import YoloVehicleDetector
@@ -21,6 +23,9 @@ from ..services.redis_camera_service import (
     store_latest_annotated_jpeg,
     store_latest_raw_jpeg,
 )
+from backend.utils.clock import utcnow
+
+logger = logging.getLogger("camera_worker")
 
 # camera config cache 
 CAMERA_CONFIG: Dict[str, Dict[str, Any]] = {}  
@@ -34,6 +39,10 @@ CAPTURES: Dict[str, cv2.VideoCapture] = {}
 CAPTURE_SOURCES: Dict[str, str] = {}
 
 LOCK = threading.Lock()
+
+# Cameras whose source cannot be opened are retried after a delay instead of on every loop.
+OPEN_RETRY_SEC = float(os.getenv("CAMERA_OPEN_RETRY_SEC", "10"))
+OPEN_FAILED_AT: Dict[str, float] = {}
 
 
 SMOOTH_WINDOW = 10
@@ -56,32 +65,6 @@ DETECTOR = YoloVehicleDetector(
     imgsz=640,
     min_box_area=250,
 )
-
-
-def _resolve_source(source_type: str, source_url: str) -> str:
-    """
-    local:
-      - absolute -> keep
-      - "static/..." -> cwd/static/...
-      - "cam1.mp4" -> VIDEO_BASE_PATH/cam1.mp4
-    rtsp/http:
-      - return raw url
-    """
-    if not source_url:
-        return ""
-
-    if source_type in ("rtsp", "http", "https"):
-        return source_url
-
-    p = Path(source_url)
-    if p.is_absolute():
-        return str(p)
-
-    norm = source_url.replace("\\", "/")
-    if norm.startswith("static/"):
-        return str(Path.cwd() / norm)
-
-    return str(Path(VIDEO_BASE_PATH) / source_url)
 
 
 def draw_detections(frame, detections, vehicle_count: int, congestion_level: str):
@@ -184,6 +167,25 @@ def refresh_live_cameras_from_db():
             if code not in active:
                 LAST_DB_WRITE.pop(code, None)
 
+        for code in list(OPEN_FAILED_AT.keys()):
+            if code not in active:
+                OPEN_FAILED_AT.pop(code, None)
+
+
+def _forget_camera(camera_code: str) -> None:
+    with LOCK:
+        LIVE_CAMERAS.discard(camera_code)
+        CAMERA_CONFIG.pop(camera_code, None)
+        cap = CAPTURES.pop(camera_code, None)
+        CAPTURE_SOURCES.pop(camera_code, None)
+        HISTORY.pop(camera_code, None)
+        LAST_DB_WRITE.pop(camera_code, None)
+    if cap is not None:
+        try:
+            cap.release()
+        except Exception:
+            pass
+
 
 def get_road_mask(camera_code: str, frame) -> np.ndarray:
     h, w = frame.shape[:2]
@@ -260,15 +262,28 @@ def process_camera_once(camera_code: str):
     source_type = cfg["source_type"]
     source_url = cfg["source_url"]
 
+    failed_at = OPEN_FAILED_AT.get(camera_code)
+    if failed_at is not None and time.time() - failed_at < OPEN_RETRY_SEC:
+        return
+
     resolved = _resolve_source(source_type, source_url)
-    cap = get_capture_for_camera(camera_code, resolved_source=resolved)
+    if not resolved:
+        OPEN_FAILED_AT[camera_code] = time.time()
+        return
+    try:
+        cap = get_capture_for_camera(camera_code, resolved_source=resolved)
+    except RuntimeError as e:
+        OPEN_FAILED_AT[camera_code] = time.time()
+        logger.warning(f"{e} (retry in {OPEN_RETRY_SEC:.0f}s)")
+        return
+    OPEN_FAILED_AT.pop(camera_code, None)
 
     ok, frame = cap.read()
     if not ok:
         cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
         ok, frame = cap.read()
         if not ok:
-            print(f"[WORKER] Cannot read frame for {camera_code}")
+            logger.warning(f"Cannot read frame for {camera_code}")
             return
 
     start_t = time.time()
@@ -304,7 +319,7 @@ def process_camera_once(camera_code: str):
         store_latest_annotated_jpeg(camera_code, buf.tobytes())
 
     processing_time = time.time() - start_t
-    timestamp = datetime.utcnow()
+    timestamp = utcnow()
 
     fps_src = cap.get(cv2.CAP_PROP_FPS)
     if not fps_src or not math.isfinite(fps_src) or fps_src <= 1:
@@ -344,9 +359,16 @@ def process_camera_once(camera_code: str):
                 db.add(vd)
             db.commit()
             LAST_DB_WRITE[camera_code] = now_sec
+        except IntegrityError:
+            # The camera (or its route) was deleted while we were streaming it: stop now instead of
+            # retrying until the next refresh.
+            db.rollback()
+            logger.warning(f"{camera_code} was removed from the database; stopping its stream")
+            _forget_camera(camera_code)
+            return
         except Exception as e:
             db.rollback()
-            print(f"[WORKER] DB error {camera_code}: {e}")
+            logger.error(f"DB error {camera_code}: {e}")
         finally:
             db.close()
 
@@ -367,8 +389,8 @@ def process_camera_once(camera_code: str):
     )
 
     store_latest_frame(frame_payload)
-    print(
-        f"[WORKER] OK {camera_code} vehicles={vehicle_count} occ={occ:.3f} "
+    logger.info(
+        f"OK {camera_code} vehicles={vehicle_count} occ={occ:.3f} "
         f"avg_occ={avg_occ:.3f} cong={congestion_level}"
     )
 
@@ -379,7 +401,11 @@ def metrics_loop():
         now = time.time()
 
         if now - last_refresh > 5:
-            refresh_live_cameras_from_db()
+            try:
+                refresh_live_cameras_from_db()
+            except Exception as e:
+                # Typically the database being down: keep the current camera set and retry later.
+                logger.error(f"Cannot refresh cameras from DB: {e}")
             last_refresh = now
 
         if not LIVE_CAMERAS:
@@ -390,19 +416,17 @@ def metrics_loop():
             try:
                 process_camera_once(camera_code)
             except Exception as e:
-                print(f"[WORKER] Error {camera_code}: {e}")
+                logger.exception(f"Error {camera_code}: {e}")
 
         time.sleep(0.01)
 
 
 def main():
-    print("[WORKER] Starting (auto-live active cameras)...")
-    refresh_live_cameras_from_db()
-    t = threading.Thread(target=metrics_loop, daemon=True)
-    t.start()
-
-    while True:
-        time.sleep(2)
+    configure_logging()
+    logger.info("Starting (auto-live active cameras)...")
+    # Run the loop in the main thread: if it ever dies the process exits and Docker restarts it,
+    # instead of leaving a silent process that processes nothing.
+    metrics_loop()
 
 
 if __name__ == "__main__":

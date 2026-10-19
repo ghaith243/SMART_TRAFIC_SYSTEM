@@ -1,5 +1,5 @@
 import re
-import unicodedata
+from datetime import timedelta
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends
@@ -7,13 +7,14 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import models, schemas
+from ..services.graph_cache import EdgeRec, NodeRec, RoadGraph, get_graph
 from ..services.redis_camera_service import get_latest_frame, get_latest_frames_bulk
+from ..utils.text import normalize_text as _normalize_text
 from . import map as map_api
+from backend.utils.clock import utcnow
 
 router = APIRouter(prefix="/chat", tags=["chatbot"])
 
-_NON_WORD_RE = re.compile(r"[^\w\s]", flags=re.UNICODE)
-_MULTI_SPACE_RE = re.compile(r"\s+")
 _SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _STOP_WORDS = {
     "a",
@@ -53,15 +54,9 @@ _STOP_WORDS = {
     "vers",
     "y",
 }
+# Predictions older than this are ignored (e.g. when the prediction worker has stopped).
+_PREDICTION_MAX_AGE = timedelta(minutes=30)
 _TRIP_RE = re.compile(r"\b(?:de|depuis|from)\s+(.+?)\s+(?:a|vers|to)\s+(.+)")
-
-
-def _normalize_text(text: str) -> str:
-    text = text.lower().strip()
-    text = unicodedata.normalize("NFKD", text)
-    text = text.encode("ascii", "ignore").decode("ascii")
-    text = _NON_WORD_RE.sub(" ", text)
-    return _MULTI_SPACE_RE.sub(" ", text).strip()
 
 
 def _extract_horizon_minutes(text: str) -> Optional[int]:
@@ -71,7 +66,7 @@ def _extract_horizon_minutes(text: str) -> Optional[int]:
     return int(match.group(1))
 
 
-def _node_label(node: Optional[models.RoadNode]) -> Optional[str]:
+def _node_label(node) -> Optional[str]:
     if not node:
         return None
     return node.name or node.code or f"node {node.id}"
@@ -153,9 +148,17 @@ def _get_prediction(db: Session, route_id: str, horizon_minutes: int) -> Optiona
         db.query(models.TrafficPrediction)
         .filter(models.TrafficPrediction.route_id == route_id)
         .filter(models.TrafficPrediction.horizon_minutes == horizon_minutes)
+        .filter(models.TrafficPrediction.prediction_time >= utcnow() - _PREDICTION_MAX_AGE)
         .order_by(models.TrafficPrediction.target_timestamp.desc())
         .first()
     )
+
+
+def _predicted_level(db: Session, route_id: str, horizon: int) -> Optional[str]:
+    prediction = _get_prediction(db, route_id, horizon)
+    if prediction and prediction.predicted_congestion_level:
+        return prediction.predicted_congestion_level.lower()
+    return None
 
 
 def _level_from_metric(metric: Optional[models.TrafficMetric]) -> Optional[str]:
@@ -179,7 +182,8 @@ def _camera_match_score(tokens: List[str], camera_text: str) -> int:
         return 100 + len(joined)
     score = 0
     for token in tokens:
-        if token and token in camera_text:
+        # One- or two-letter fragments ("r", "n") appear in almost any name: never count them alone.
+        if len(token) >= 3 and token in camera_text:
             score += 10 + len(token)
     return score
 
@@ -215,28 +219,26 @@ def _find_camera_match(
     return best
 
 
-def _find_node_hits(normalized: str, nodes: List[models.RoadNode]) -> List[Tuple[int, int, models.RoadNode]]:
-    hits: List[Tuple[int, int, models.RoadNode]] = []
+def _find_node_hits(normalized: str, nodes: List[NodeRec]) -> List[Tuple[int, int, NodeRec]]:
+    hits: List[Tuple[int, int, NodeRec]] = []
     for node in nodes:
-        if node.code:
-            code = _normalize_text(node.code)
-            if code:
-                if len(code) <= 2:
-                    pattern = rf"\b{re.escape(code)}\b"
-                    for match in re.finditer(pattern, normalized):
-                        hits.append((match.start(), len(code), node))
-                else:
-                    idx = normalized.find(code)
-                    if idx >= 0:
-                        hits.append((idx, len(code), node))
-        if node.name:
-            name = _normalize_text(node.name)
-            if name and len(name) >= 3:
-                idx = normalized.find(name)
+        code = node.norm_code
+        if code:
+            if len(code) <= 2:
+                pattern = rf"\b{re.escape(code)}\b"
+                for match in re.finditer(pattern, normalized):
+                    hits.append((match.start(), len(code), node))
+            else:
+                idx = normalized.find(code)
                 if idx >= 0:
-                    hits.append((idx, len(name), node))
+                    hits.append((idx, len(code), node))
+        name = node.norm_name
+        if name and len(name) >= 3:
+            idx = normalized.find(name)
+            if idx >= 0:
+                hits.append((idx, len(name), node))
     hits.sort(key=lambda item: (item[0], -item[1]))
-    result: List[Tuple[int, int, models.RoadNode]] = []
+    result: List[Tuple[int, int, NodeRec]] = []
     seen = set()
     for idx, length, node in hits:
         if node.id in seen:
@@ -300,7 +302,7 @@ def _phrase_contains(phrase: str, key: str) -> bool:
     return key in phrase
 
 
-def _match_node_from_phrase(phrase: Optional[str], nodes: List[models.RoadNode]) -> Optional[models.RoadNode]:
+def _match_node_from_phrase(phrase: Optional[str], nodes: List[NodeRec]) -> Optional[NodeRec]:
     if not phrase:
         return None
     normalized = _normalize_text(phrase)
@@ -309,8 +311,7 @@ def _match_node_from_phrase(phrase: Optional[str], nodes: List[models.RoadNode])
     best = None
     best_score = 0
     for node in nodes:
-        for raw in (node.code, node.name):
-            key = _normalize_text(raw or "")
+        for key in (node.norm_code, node.norm_name):
             if not key:
                 continue
             if _phrase_contains(normalized, key):
@@ -373,7 +374,7 @@ def _best_camera_for_route(
     return best_cam, best_frame, best_level
 
 
-def _nearest_node(nodes: List[models.RoadNode], lat: float, lon: float) -> Optional[models.RoadNode]:
+def _nearest_node(nodes: List[NodeRec], lat: float, lon: float) -> Optional[NodeRec]:
     best = None
     best_dist = None
     for node in nodes:
@@ -388,15 +389,15 @@ def _nearest_node(nodes: List[models.RoadNode], lat: float, lon: float) -> Optio
 
 def _nodes_for_route(
     route_id: str,
-    edges: List[models.RoadEdge],
-    nodes_by_id: Dict[int, models.RoadNode],
+    edges: List[EdgeRec],
+    nodes_by_id: Dict[int, NodeRec],
     cameras: List[models.Camera],
-) -> List[models.RoadNode]:
+) -> List[NodeRec]:
     node_ids: set[int] = set()
-    for edge in edges:
-        if edge.route_id == route_id:
-            node_ids.add(edge.from_node_id)
-            node_ids.add(edge.to_node_id)
+    for from_id, to_id, _length_m, edge_route_id, _bidirectional in edges:
+        if edge_route_id == route_id:
+            node_ids.add(from_id)
+            node_ids.add(to_id)
 
     nodes = []
     for node_id in node_ids:
@@ -431,9 +432,9 @@ def _nodes_for_route(
 
 
 def _pick_closest_node_pair(
-    nodes_a: List[models.RoadNode],
-    nodes_b: List[models.RoadNode],
-) -> Tuple[Optional[models.RoadNode], Optional[models.RoadNode]]:
+    nodes_a: List[NodeRec],
+    nodes_b: List[NodeRec],
+) -> Tuple[Optional[NodeRec], Optional[NodeRec]]:
     best_a = None
     best_b = None
     best_dist = None
@@ -442,6 +443,9 @@ def _pick_closest_node_pair(
             continue
         for node_b in nodes_b:
             if node_b.latitude is None or node_b.longitude is None:
+                continue
+            if node_a.id == node_b.id:
+                # Adjacent routes share their junction: a trip needs two distinct points.
                 continue
             dist = map_api._haversine_m(node_a.latitude, node_a.longitude, node_b.latitude, node_b.longitude)
             if best_dist is None or dist < best_dist:
@@ -483,6 +487,134 @@ def _default_suggestions() -> List[str]:
     ]
 
 
+def _estimate_trip_level(
+    db: Session,
+    route_ids: List[str],
+    horizon: Optional[int],
+    cameras: List[models.Camera],
+    factors: Dict[str, float],
+    total_length: float,
+    total_cost: float,
+    use_camera_level: bool,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Congestion level of a computed trip: prediction, then live cameras, then stored metrics, then cost ratio."""
+    level = None
+    level_source = None
+    if horizon is not None and route_ids:
+        predicted_levels = [lvl for route_id in route_ids if (lvl := _predicted_level(db, route_id, horizon))]
+        level = _pick_max_level(predicted_levels)
+        if level:
+            level_source = "prediction"
+
+    if not level and use_camera_level and route_ids:
+        camera_level = _camera_level_for_routes(cameras, route_ids)
+        if camera_level:
+            level = camera_level
+            level_source = "camera"
+
+    if not level and route_ids:
+        metric_levels = [_level_from_metric(_get_latest_metric(db, route_id)) for route_id in route_ids]
+        level = _pick_max_level([item for item in metric_levels if item])
+        if level:
+            level_source = "current"
+
+    if not level and factors and total_length > 0:
+        level = _level_from_ratio(total_cost / total_length)
+        level_source = "ratio"
+
+    return level, level_source
+
+
+def _trip_response(
+    origin_label: Optional[str],
+    dest_label: Optional[str],
+    horizon: Optional[int],
+    level: Optional[str],
+    level_source: Optional[str],
+    route_ids: List[str],
+    path_points: List[schemas.PathPoint],
+    total_length: float,
+    total_cost: float,
+) -> schemas.ChatResponse:
+    is_congested = level in {"high", "critical"} if level else None
+    if level:
+        when = f"dans {horizon} min" if horizon is not None and level_source == "prediction" else "maintenant"
+        status = "bouchon probable" if is_congested else "circulation plutot fluide"
+        reply = f"Trajet {origin_label} -> {dest_label}: niveau {level} {when}. {status}."
+    else:
+        reply = (
+            f"Trajet {origin_label} -> {dest_label} calcule, "
+            "mais pas assez de donnees trafic pour estimer le bouchon."
+        )
+
+    return schemas.ChatResponse(
+        reply=reply,
+        intent="trip_check",
+        origin=origin_label,
+        destination=dest_label,
+        horizon_minutes=horizon,
+        is_congested=is_congested,
+        congestion_level=level,
+        route_ids=route_ids,
+        path=path_points,
+        total_length_m=round(total_length, 2),
+        total_cost=round(total_cost, 2),
+        suggestions=_default_suggestions(),
+    )
+
+
+def _no_trip_response(reply: str, origin_label: Optional[str], dest_label: Optional[str], horizon: Optional[int]):
+    return schemas.ChatResponse(
+        reply=reply,
+        intent="trip_check",
+        origin=origin_label,
+        destination=dest_label,
+        horizon_minutes=horizon,
+        suggestions=_default_suggestions(),
+    )
+
+
+def _route_status_response(
+    db: Session,
+    route: models.Route,
+    horizon: Optional[int],
+    cameras: List[models.Camera],
+) -> schemas.ChatResponse:
+    level = _predicted_level(db, route.id, horizon) if horizon is not None else None
+    best_cam, best_frame, camera_level = _best_camera_for_route(cameras, route.id)
+    if not level and camera_level:
+        level = camera_level
+    if not level:
+        level = _level_from_metric(_get_latest_metric(db, route.id))
+
+    is_congested = level in {"high", "critical"} if level else None
+    when = f"dans {horizon} min" if horizon is not None else "maintenant"
+    route_label = _route_label(route)
+    if level:
+        status = "bouchon probable" if is_congested else "circulation plutot fluide"
+        reply = f"Sur {route_label}: niveau {level} {when}. {status}."
+    else:
+        reply = f"Pas assez de donnees trafic pour {route_label} {when}."
+
+    return schemas.ChatResponse(
+        reply=reply,
+        intent="traffic_status",
+        horizon_minutes=horizon,
+        is_congested=is_congested,
+        congestion_level=level,
+        route_ids=[route.id],
+        camera_code=best_cam.camera_code if best_cam else None,
+        camera_name=best_cam.name if best_cam else None,
+        camera_route_id=best_cam.route_id if best_cam else None,
+        camera_is_active=best_cam.is_active if best_cam else None,
+        camera_congestion_level=camera_level if best_cam else None,
+        camera_vehicle_count=getattr(best_frame, "vehicle_count", None) if best_frame else None,
+        camera_lat=best_cam.location_lat if best_cam else None,
+        camera_lon=best_cam.location_lon if best_cam else None,
+        suggestions=_default_suggestions(),
+    )
+
+
 @router.post("/ask", response_model=schemas.ChatResponse)
 def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     normalized = _normalize_text(payload.message or "")
@@ -503,7 +635,8 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     mentions_route = any(token in normalized for token in ["route", "autoroute", "road"])
     mentions_camera = any(token in normalized for token in ["camera", "cam"])
 
-    nodes = db.query(models.RoadNode).all()
+    road_graph: RoadGraph = get_graph(db)
+    nodes = list(road_graph.nodes.values())
     routes = db.query(models.Route).all()
     cameras = db.query(models.Camera).all()
     route_lookup = {r.id: r for r in routes}
@@ -533,97 +666,37 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             origin_node = None
 
     if origin_node and dest_node and origin_node.id != dest_node.id:
-        nodes_by_id: Dict[int, models.RoadNode] = {n.id: n for n in nodes}
-        edges = db.query(models.RoadEdge).all()
-        graph: Dict[int, List[Tuple[int, float, str]]] = {}
-        for edge in edges:
-            if edge.length_m is None or edge.length_m <= 0:
-                continue
-            route_id = edge.route_id or ""
-            graph.setdefault(edge.from_node_id, []).append((edge.to_node_id, edge.length_m, route_id))
-            if edge.is_bidirectional:
-                graph.setdefault(edge.to_node_id, []).append((edge.from_node_id, edge.length_m, route_id))
-
+        road_graph = get_graph(db, required_nodes=(origin_node.id, dest_node.id))
         factors = map_api._route_congestion_factors(db)
         path_nodes, total_length, total_cost, path_routes = map_api._a_star_path(
-            graph,
-            nodes_by_id,
+            road_graph.adjacency,
+            road_graph.nodes,
             origin_node.id,
             dest_node.id,
             factors,
         )
-
-        if not path_nodes:
-            return schemas.ChatResponse(
-                reply=f"Je ne trouve pas de chemin entre {_node_label(origin_node)} et {_node_label(dest_node)}.",
-                intent="trip_check",
-                origin=_node_label(origin_node),
-                destination=_node_label(dest_node),
-                horizon_minutes=horizon,
-                suggestions=_default_suggestions(),
-            )
-
-        path_points: List[schemas.PathPoint] = []
-        for node_id in path_nodes:
-            node = nodes_by_id.get(node_id)
-            if node and node.latitude is not None and node.longitude is not None:
-                path_points.append(
-                    schemas.PathPoint(node_id=node_id, latitude=node.latitude, longitude=node.longitude)
-                )
-
-        route_ids = _dedupe_routes(path_routes)
-        level = None
-        level_source = None
-        if horizon is not None and route_ids:
-            predicted_levels = []
-            for route_id in route_ids:
-                prediction = _get_prediction(db, route_id, horizon)
-                if prediction and prediction.predicted_congestion_level:
-                    predicted_levels.append(prediction.predicted_congestion_level.lower())
-            level = _pick_max_level(predicted_levels)
-            if level:
-                level_source = "prediction"
-
-        if not level and route_ids:
-            metric_levels = []
-            for route_id in route_ids:
-                metric_levels.append(_level_from_metric(_get_latest_metric(db, route_id)))
-            level = _pick_max_level([item for item in metric_levels if item])
-            if level:
-                level_source = "current"
-
-        if not level and factors and total_length > 0:
-            ratio = total_cost / total_length
-            level = _level_from_ratio(ratio)
-            level_source = "ratio"
-
-        is_congested = level in {"high", "critical"} if level else None
         origin_label = _node_label(origin_node)
         dest_label = _node_label(dest_node)
 
-        if level:
-            when = f"dans {horizon} min" if horizon is not None and level_source == "prediction" else "maintenant"
-            status = "bouchon probable" if is_congested else "circulation plutot fluide"
-            reply = f"Trajet {origin_label} -> {dest_label}: niveau {level} {when}. {status}."
-        else:
-            reply = (
-                f"Trajet {origin_label} -> {dest_label} calcule, "
-                "mais pas assez de donnees trafic pour estimer le bouchon."
+        if not path_nodes:
+            return _no_trip_response(
+                f"Je ne trouve pas de chemin entre {origin_label} et {dest_label}.", origin_label, dest_label, horizon
             )
 
-        return schemas.ChatResponse(
-            reply=reply,
-            intent="trip_check",
-            origin=origin_label,
-            destination=dest_label,
-            horizon_minutes=horizon,
-            is_congested=is_congested,
-            congestion_level=level,
-            route_ids=route_ids,
-            path=path_points,
-            total_length_m=round(total_length, 2),
-            total_cost=round(total_cost, 2),
-            suggestions=_default_suggestions(),
+        route_ids = _dedupe_routes(path_routes)
+        level, level_source = _estimate_trip_level(
+            db, route_ids, horizon, cameras, factors, total_length, total_cost, use_camera_level=False
+        )
+        return _trip_response(
+            origin_label,
+            dest_label,
+            horizon,
+            level,
+            level_source,
+            route_ids,
+            map_api._path_points(path_nodes, road_graph.nodes),
+            total_length,
+            total_cost,
         )
 
     route_start = None
@@ -636,128 +709,45 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
         route_end = route_hits[1][2]
 
     if wants_path and route_start and route_end:
-        nodes_by_id: Dict[int, models.RoadNode] = {n.id: n for n in nodes}
-        edges = db.query(models.RoadEdge).all()
+        origin_label = _route_label(route_start)
+        dest_label = _route_label(route_end)
 
-        origin_candidates = _nodes_for_route(route_start.id, edges, nodes_by_id, cameras)
-        dest_candidates = _nodes_for_route(route_end.id, edges, nodes_by_id, cameras)
+        origin_candidates = _nodes_for_route(route_start.id, road_graph.edges, road_graph.nodes, cameras)
+        dest_candidates = _nodes_for_route(route_end.id, road_graph.edges, road_graph.nodes, cameras)
 
         if not origin_candidates or not dest_candidates:
-            return schemas.ChatResponse(
-                reply="Je ne trouve pas de points de route pour ce trajet.",
-                intent="trip_check",
-                origin=_route_label(route_start),
-                destination=_route_label(route_end),
-                horizon_minutes=horizon,
-                suggestions=_default_suggestions(),
-            )
+            return _no_trip_response("Je ne trouve pas de points de route pour ce trajet.", origin_label, dest_label, horizon)
 
         start_node, end_node = _pick_closest_node_pair(origin_candidates, dest_candidates)
         if not start_node or not end_node or start_node.id == end_node.id:
-            return schemas.ChatResponse(
-                reply="Je ne peux pas definir un trajet entre ces routes.",
-                intent="trip_check",
-                origin=_route_label(route_start),
-                destination=_route_label(route_end),
-                horizon_minutes=horizon,
-                suggestions=_default_suggestions(),
-            )
-
-        graph: Dict[int, List[Tuple[int, float, str]]] = {}
-        for edge in edges:
-            if edge.length_m is None or edge.length_m <= 0:
-                continue
-            route_id = edge.route_id or ""
-            graph.setdefault(edge.from_node_id, []).append((edge.to_node_id, edge.length_m, route_id))
-            if edge.is_bidirectional:
-                graph.setdefault(edge.to_node_id, []).append((edge.from_node_id, edge.length_m, route_id))
+            return _no_trip_response("Je ne peux pas definir un trajet entre ces routes.", origin_label, dest_label, horizon)
 
         factors = map_api._route_congestion_factors(db)
         path_nodes, total_length, total_cost, path_routes = map_api._a_star_path(
-            graph,
-            nodes_by_id,
+            road_graph.adjacency,
+            road_graph.nodes,
             start_node.id,
             end_node.id,
             factors,
         )
 
         if not path_nodes:
-            return schemas.ChatResponse(
-                reply="Je ne trouve pas de chemin entre ces routes.",
-                intent="trip_check",
-                origin=_route_label(route_start),
-                destination=_route_label(route_end),
-                horizon_minutes=horizon,
-                suggestions=_default_suggestions(),
-            )
-
-        path_points: List[schemas.PathPoint] = []
-        for node_id in path_nodes:
-            node = nodes_by_id.get(node_id)
-            if node and node.latitude is not None and node.longitude is not None:
-                path_points.append(
-                    schemas.PathPoint(node_id=node_id, latitude=node.latitude, longitude=node.longitude)
-                )
+            return _no_trip_response("Je ne trouve pas de chemin entre ces routes.", origin_label, dest_label, horizon)
 
         route_ids = _dedupe_routes(path_routes)
-        level = None
-        level_source = None
-        if horizon is not None and route_ids:
-            predicted_levels = []
-            for route_id in route_ids:
-                prediction = _get_prediction(db, route_id, horizon)
-                if prediction and prediction.predicted_congestion_level:
-                    predicted_levels.append(prediction.predicted_congestion_level.lower())
-            level = _pick_max_level(predicted_levels)
-            if level:
-                level_source = "prediction"
-
-        if not level and route_ids:
-            camera_level = _camera_level_for_routes(cameras, route_ids)
-            if camera_level:
-                level = camera_level
-                level_source = "camera"
-
-        if not level and route_ids:
-            metric_levels = []
-            for route_id in route_ids:
-                metric_levels.append(_level_from_metric(_get_latest_metric(db, route_id)))
-            level = _pick_max_level([item for item in metric_levels if item])
-            if level:
-                level_source = "current"
-
-        if not level and factors and total_length > 0:
-            ratio = total_cost / total_length
-            level = _level_from_ratio(ratio)
-            level_source = "ratio"
-
-        is_congested = level in {"high", "critical"} if level else None
-        origin_label = _route_label(route_start)
-        dest_label = _route_label(route_end)
-
-        if level:
-            when = f"dans {horizon} min" if horizon is not None and level_source == "prediction" else "maintenant"
-            status = "bouchon probable" if is_congested else "circulation plutot fluide"
-            reply = f"Trajet {origin_label} -> {dest_label}: niveau {level} {when}. {status}."
-        else:
-            reply = (
-                f"Trajet {origin_label} -> {dest_label} calcule, "
-                "mais pas assez de donnees trafic pour estimer le bouchon."
-            )
-
-        return schemas.ChatResponse(
-            reply=reply,
-            intent="trip_check",
-            origin=origin_label,
-            destination=dest_label,
-            horizon_minutes=horizon,
-            is_congested=is_congested,
-            congestion_level=level,
-            route_ids=route_ids,
-            path=path_points,
-            total_length_m=round(total_length, 2),
-            total_cost=round(total_cost, 2),
-            suggestions=_default_suggestions(),
+        level, level_source = _estimate_trip_level(
+            db, route_ids, horizon, cameras, factors, total_length, total_cost, use_camera_level=True
+        )
+        return _trip_response(
+            origin_label,
+            dest_label,
+            horizon,
+            level,
+            level_source,
+            route_ids,
+            map_api._path_points(path_nodes, road_graph.nodes),
+            total_length,
+            total_cost,
         )
 
     if wants_path and dest_node and not origin_node:
@@ -771,43 +761,7 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
 
     route_intent = bool(route and (mentions_route or re.search(r"\br\d+\b", normalized)))
     if route and route_intent and (wants_congestion or horizon is not None):
-        level = None
-        if horizon is not None:
-            prediction = _get_prediction(db, route.id, horizon)
-            if prediction and prediction.predicted_congestion_level:
-                level = prediction.predicted_congestion_level.lower()
-        best_cam, best_frame, camera_level = _best_camera_for_route(cameras, route.id)
-        if not level and camera_level:
-            level = camera_level
-        if not level:
-            level = _level_from_metric(_get_latest_metric(db, route.id))
-
-        is_congested = level in {"high", "critical"} if level else None
-        when = f"dans {horizon} min" if horizon is not None else "maintenant"
-        route_label = _route_label(route)
-        if level:
-            status = "bouchon probable" if is_congested else "circulation plutot fluide"
-            reply = f"Sur {route_label}: niveau {level} {when}. {status}."
-        else:
-            reply = f"Pas assez de donnees trafic pour {route_label} {when}."
-
-        return schemas.ChatResponse(
-            reply=reply,
-            intent="traffic_status",
-            horizon_minutes=horizon,
-            is_congested=is_congested,
-            congestion_level=level,
-            route_ids=[route.id],
-            camera_code=best_cam.camera_code if best_cam else None,
-            camera_name=best_cam.name if best_cam else None,
-            camera_route_id=best_cam.route_id if best_cam else None,
-            camera_is_active=best_cam.is_active if best_cam else None,
-            camera_congestion_level=camera_level if best_cam else None,
-            camera_vehicle_count=getattr(best_frame, "vehicle_count", None) if best_frame else None,
-            camera_lat=best_cam.location_lat if best_cam else None,
-            camera_lon=best_cam.location_lon if best_cam else None,
-            suggestions=_default_suggestions(),
-        )
+        return _route_status_response(db, route, horizon, cameras)
 
     if camera_match and (mentions_rue or mentions_camera or wants_congestion or wants_path or horizon is not None):
         frame = get_latest_frame(camera_match.camera_code)
@@ -817,9 +771,8 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
         level_source = None
         camera_level = None
         if horizon is not None and route_id:
-            prediction = _get_prediction(db, route_id, horizon)
-            if prediction and prediction.predicted_congestion_level:
-                level = prediction.predicted_congestion_level.lower()
+            level = _predicted_level(db, route_id, horizon)
+            if level:
                 level_source = "prediction"
 
         if frame and frame.congestion_level and frame.congestion_level.upper() != "N/A":
@@ -864,43 +817,7 @@ def ask_chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
         )
 
     if route and (wants_congestion or horizon is not None):
-        level = None
-        if horizon is not None:
-            prediction = _get_prediction(db, route.id, horizon)
-            if prediction and prediction.predicted_congestion_level:
-                level = prediction.predicted_congestion_level.lower()
-        best_cam, best_frame, camera_level = _best_camera_for_route(cameras, route.id)
-        if not level and camera_level:
-            level = camera_level
-        if not level:
-            level = _level_from_metric(_get_latest_metric(db, route.id))
-
-        is_congested = level in {"high", "critical"} if level else None
-        when = f"dans {horizon} min" if horizon is not None else "maintenant"
-        route_label = _route_label(route)
-        if level:
-            status = "bouchon probable" if is_congested else "circulation plutot fluide"
-            reply = f"Sur {route_label}: niveau {level} {when}. {status}."
-        else:
-            reply = f"Pas assez de donnees trafic pour {route_label} {when}."
-
-        return schemas.ChatResponse(
-            reply=reply,
-            intent="traffic_status",
-            horizon_minutes=horizon,
-            is_congested=is_congested,
-            congestion_level=level,
-            route_ids=[route.id],
-            camera_code=best_cam.camera_code if best_cam else None,
-            camera_name=best_cam.name if best_cam else None,
-            camera_route_id=best_cam.route_id if best_cam else None,
-            camera_is_active=best_cam.is_active if best_cam else None,
-            camera_congestion_level=camera_level if best_cam else None,
-            camera_vehicle_count=getattr(best_frame, "vehicle_count", None) if best_frame else None,
-            camera_lat=best_cam.location_lat if best_cam else None,
-            camera_lon=best_cam.location_lon if best_cam else None,
-            suggestions=_default_suggestions(),
-        )
+        return _route_status_response(db, route, horizon, cameras)
 
     return schemas.ChatResponse(
         reply="Je peux aider pour l'etat du trafic ou un trajet. Donne un depart + destination ou un nom de route.",

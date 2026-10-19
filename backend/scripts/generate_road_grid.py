@@ -1,9 +1,9 @@
 import argparse
 import math
-from datetime import datetime
 
 from backend.database import SessionLocal
 from backend import models
+from backend.utils.clock import utcnow
 
 
 def haversine_m(lat1, lon1, lat2, lon2):
@@ -82,7 +82,7 @@ def generate(args):
 
         prefix = args.prefix
         if not prefix:
-            prefix = f"GRID{datetime.utcnow().strftime('%Y%m%d%H%M')}"
+            prefix = f"GRID{utcnow().strftime('%Y%m%d%H%M')}"
 
         nodes = []
         node_grid = []

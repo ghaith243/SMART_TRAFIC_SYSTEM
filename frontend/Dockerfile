@@ -4,7 +4,8 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 app
 
 COPY requirements_fe.txt .
 
@@ -14,7 +15,8 @@ RUN pip install --upgrade pip setuptools wheel && \
       --retries 10 --timeout 1000 \
       -r requirements_fe.txt
 
-COPY . /app
+COPY --chown=app:app . /app
 
+USER app
 EXPOSE 8050
-CMD ["python", "app.py"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8050", "--workers", "2", "--threads", "4", "--timeout", "60", "app:server"]

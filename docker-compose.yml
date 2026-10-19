@@ -1,80 +1,78 @@
+# Production stack. Secrets come from a .env file next to this one (see .env.example).
+# Only the reverse proxy publishes ports: http://localhost redirects to https://localhost (self-signed
+# certificate) and the API is served under /api. Set SITE_ADDRESS to a public domain for a real certificate.
+x-backend-env: &backend-env
+  POSTGRES_HOST: timescaledb
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:-postgres}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-haya}
+  POSTGRES_DB: ${POSTGRES_DB:-traffic_db}
+  REDIS_URL: redis://redis:6379/0
+  VIDEO_BASE_PATH: /app/backend/static/videos
+  METRICS_RETENTION_DAYS: ${METRICS_RETENTION_DAYS:-0}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-env-file: &env-file
+  - path: .env
+    required: false
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+
 services:
   timescaledb:
     image: timescale/timescaledb:2.11.2-pg14
-    container_name: timescaledb
     restart: always
-    ports:
-      - "5432:5432"
     environment:
-      POSTGRES_PASSWORD: haya
-      POSTGRES_USER: postgres
-      POSTGRES_DB: traffic_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-haya}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-traffic_db}
     volumes:
       - ts_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d traffic_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-traffic_db}"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   redis:
     image: redis:7
-    container_name: redis
     restart: always
-    ports:
-      - "6379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 20
 
-  rabbitmq:
-    image: rabbitmq:3-management
-    container_name: rabbitmq
-    restart: always
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: smart_backend
     restart: always
     depends_on:
       timescaledb:
         condition: service_healthy
       redis:
         condition: service_healthy
-      rabbitmq:
-        condition: service_started
+    env_file: *env-file
     environment:
-      DATABASE_URL: postgresql://postgres:haya@timescaledb:5432/traffic_db
-      REDIS_URL: redis://redis:6379/0
-      RABBITMQ_HOST: rabbitmq
-      RABBITMQ_PORT: 5672
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
-      VIDEO_BASE_PATH: /app/backend/static/videos
-      BACKEND_CORS_ORIGINS: http://127.0.0.1:8050,http://localhost:8050
-
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./backend:/app/backend
-      - ./backend/static/videos:/app/backend/static/videos
-    command: >
-      sh -c "python -m backend.init_db &&
-             uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+      <<: *backend-env
+      API_ROOT_PATH: /api
+      # Browser calls arrive through the proxy on the same origin; CORS is only needed for direct API clients.
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-}
+      # Addresses allowed to set X-Forwarded-For: the proxy and the frontend (compose network).
+      TRUSTED_PROXIES: 172.30.10.0/24
     healthcheck:
       test:
         [
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs').read()"
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"
         ]
       interval: 5s
       timeout: 3s
@@ -84,63 +82,82 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.worker
-    container_name: smart_worker
     restart: always
     depends_on:
       backend:
         condition: service_healthy
-      timescaledb:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_started
+    env_file: *env-file
     environment:
-      DATABASE_URL: postgresql://postgres:haya@timescaledb:5432/traffic_db
-      REDIS_URL: redis://redis:6379/0
-      RABBITMQ_HOST: rabbitmq
-      RABBITMQ_PORT: 5672
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
-      VIDEO_BASE_PATH: /app/backend/static/videos
-
+      <<: *backend-env
       YOLO_CONFIG_DIR: /app/models/Ultralytics
       TORCH_HOME: /app/models/torch
       HF_HOME: /app/models/hf
-      YOLO_MODEL_PATH: yolov8s.pt
-      DB_WRITE_EVERY_SEC: 1.0
-
-
       MPLCONFIGDIR: /app/models/mpl
-
+      YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-yolov8s.pt}
+      DB_WRITE_EVERY_SEC: 1.0
     volumes:
-      - ./backend:/app/backend
-      - ./backend/static/videos:/app/backend/static/videos
-
       - yolo_models:/app/models
-    command: ["python", "-m", "backend.workers.camera_worker"]
+
+  predictor:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file: *env-file
+    environment:
+      <<: *backend-env
+    command: ["python", "-m", "backend.workers.prediction_worker", "--interval-sec", "60"]
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: smart_frontend
     restart: always
     depends_on:
       backend:
         condition: service_healthy
     environment:
-      API_INTERNAL_URL: http://backend:8000   
-      API_PUBLIC_URL: http://localhost:8000
-      API_AUTH_URL: http://backend:8000
+      API_INTERNAL_URL: http://backend:8000
+      API_PUBLIC_URL: /api
+      # The browser reaches the frontend through the proxy (one hop) so the real client IP can be forwarded.
+      TRUSTED_PROXY_COUNT: "1"
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8050/').read()"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  proxy:
+    image: caddy:2
+    restart: always
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+      CADDY_TLS: ${CADDY_TLS:-}
     ports:
-      - "8050:8050"
-
+      - "80:80"
+      - "443:443"
     volumes:
-      - ./frontend:/app
-
-    command: ["python", "app.py"]
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
 
 volumes:
   ts_data:
   yolo_models:
+  caddy_data:
+  caddy_config:

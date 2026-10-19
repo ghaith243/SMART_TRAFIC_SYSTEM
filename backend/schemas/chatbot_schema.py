@@ -6,9 +6,9 @@ from .map_schema import PathPoint
 
 
 class ChatRequest(BaseModel):
-    message: str
-    user_lat: Optional[float] = None
-    user_lon: Optional[float] = None
+    message: str = Field(..., max_length=500)
+    user_lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    user_lon: Optional[float] = Field(default=None, ge=-180, le=180)
 
 
 class ChatResponse(BaseModel):

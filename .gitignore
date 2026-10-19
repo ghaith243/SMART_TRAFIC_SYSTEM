@@ -21,3 +21,5 @@ models/
 *.pt
 *.onnx
 
+.DS_Store
+e2e-artifacts/
