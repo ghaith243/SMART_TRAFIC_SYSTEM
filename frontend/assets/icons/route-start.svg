@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" fill="none">
+  <defs>
+    <filter id="s" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <circle cx="20" cy="20" r="17" fill="#2563eb" fill-opacity="0.16"/>
+  <circle cx="20" cy="20" r="10" fill="#ffffff" filter="url(#s)"/>
+  <circle cx="20" cy="20" r="6.5" fill="#2563eb"/>
+</svg>

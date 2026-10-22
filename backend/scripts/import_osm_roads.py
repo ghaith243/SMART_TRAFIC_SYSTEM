@@ -83,8 +83,48 @@ def parse_osm(file_path):
     return nodes, ways
 
 
+def keep_largest_component(nodes, ways):
+    """Keep only the ways of the largest connected network (union-find over consecutive nodes).
+
+    OSM extracts contain small isolated fragments (private service roads, one-way stubs cut by the
+    bounding box). A route request that snaps to one of them could never reach the rest of the city.
+    """
+    parent = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for way in ways:
+        ids = [n for n in way["node_ids"] if n in nodes]
+        for a, b in zip(ids, ids[1:]):
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[ra] = rb
+
+    sizes = {}
+    for node_id in list(parent):
+        root = find(node_id)
+        sizes[root] = sizes.get(root, 0) + 1
+    if not sizes:
+        return ways
+    biggest = max(sizes, key=sizes.get)
+
+    kept = []
+    for way in ways:
+        ids = [n for n in way["node_ids"] if n in nodes]
+        if ids and find(ids[0]) == biggest:
+            kept.append(way)
+    print(f"Kept the largest connected network: {len(kept)} of {len(ways)} ways ({sizes[biggest]} of {len(parent)} nodes).")
+    return kept
+
+
 def import_osm(args):
     nodes, ways = parse_osm(args.file)
+    if not args.keep_all:
+        ways = keep_largest_component(nodes, ways)
     used_nodes = set()
     for way in ways:
         for node_id in way["node_ids"]:
@@ -155,6 +195,11 @@ def parse_args():
     parser.add_argument("--file", required=True, help="Path to .osm XML file.")
     parser.add_argument("--clear", action="store_true", help="Delete existing road_nodes/road_edges first.")
     parser.add_argument("--prefix", default="OSM", help="Prefix for road_nodes.code.")
+    parser.add_argument(
+        "--keep-all",
+        action="store_true",
+        help="Keep isolated fragments too (default: only the largest connected network).",
+    )
     return parser.parse_args()
 
 

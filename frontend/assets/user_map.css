@@ -468,18 +468,18 @@
 }
 
 .user-map-legend-swatch-distance {
-  background: #1a73e8;
+  background: #94a3b8;
+  box-shadow: 0 0 0 2px #ffffff, 0 1px 3px rgba(15, 23, 42, 0.25);
 }
 
 .user-map-legend-swatch-congestion {
-  background: repeating-linear-gradient(
-    90deg,
-    #7c3aed,
-    #7c3aed 8px,
-    transparent 8px,
-    transparent 14px
-  );
-  border: 1px solid rgba(124, 58, 237, 0.5);
+  background: #2563eb;
+  box-shadow: 0 0 0 2px #ffffff, 0 1px 3px rgba(15, 23, 42, 0.25);
+}
+
+.user-route-marker {
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.25));
+  pointer-events: none;
 }
 
 .user-path-card,

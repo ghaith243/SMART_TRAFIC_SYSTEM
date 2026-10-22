@@ -498,9 +498,10 @@ def update_user_map(n_intervals, path_data, center_store, zoom_store, pathname, 
     Output("user-path-distance-outline", "positions"),
     Output("user-path-congestion-line", "positions"),
     Output("user-path-congestion-outline", "positions"),
-    Output("user-path-start", "center"),
+    Output("user-path-shadow", "positions"),
+    Output("user-path-start", "position"),
     Output("user-path-start", "opacity"),
-    Output("user-path-end", "center"),
+    Output("user-path-end", "position"),
     Output("user-path-end", "opacity"),
     Input("user-path-store", "data"),
 )
@@ -581,18 +582,23 @@ def update_user_path_line(path_data):
             end_lat, end_lon = congestion_positions[-1]
 
     if start_lat is not None and start_lon is not None and end_lat is not None and end_lon is not None:
+        # The traffic-aware route is the recommended one; the plain shortest path is only drawn
+        # (in grey) when it actually differs, so identical routes are not stacked on each other.
+        primary = congestion_positions if len(congestion_positions) >= 2 else distance_positions
+        alternative = distance_positions if distance_positions != primary and len(distance_positions) >= 2 else []
         return (
-            distance_positions,
-            distance_positions,
-            congestion_positions,
-            congestion_positions,
+            alternative,
+            alternative,
+            primary,
+            primary,
+            primary,
             [start_lat, start_lon],
             1,
             [end_lat, end_lon],
             1,
         )
 
-    return [], [], [], [], dash.no_update, 0, dash.no_update, 0
+    return [], [], [], [], [], dash.no_update, 0, dash.no_update, 0
 
 
 
@@ -857,8 +863,12 @@ def search_location_on_map(
             zoom_level = 16
         elif dist_m <= 3000:
             zoom_level = 15
-        else:
+        elif dist_m <= 6000:
             zoom_level = 14
+        elif dist_m <= 12000:
+            zoom_level = 13
+        else:
+            zoom_level = 12
 
         try:
             start_resp = requests.get(
